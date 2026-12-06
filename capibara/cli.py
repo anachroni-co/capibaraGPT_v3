@@ -12,7 +12,7 @@ import asyncio
 import logging
 import sys
 
-from main import CapibaraGPT, SystemConfig, run_demo, __version__
+from capibara.system import CapibaraGPT, SystemConfig, run_demo, __version__
 
 logger = logging.getLogger("capibaragpt")
 

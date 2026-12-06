@@ -30,6 +30,7 @@ EXCLUDED_DIRS = {
     ".mypy_cache",
     ".ruff_cache",
     "capibaragpt.egg-info",
+    "capibara.egg-info",
 }
 
 
