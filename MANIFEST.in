@@ -1,0 +1,4 @@
+# Test fixtures used only by tests/ and scripts/; keep them out of the
+# published sdist and wheel (see pyproject.toml).
+prune models/tiny-gpt2
+global-exclude *.gguf *.so *.pyd

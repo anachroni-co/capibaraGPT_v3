@@ -50,6 +50,17 @@ jobs:
       - name: Check distributions
         run: python -m twine check --strict dist/*
 
+      - name: Smoke-test the installed wheel
+        # Installs the wheel in a clean venv and imports it from outside the
+        # repo, so a module that needs an unpackaged folder fails here and
+        # not after the release is on PyPI.
+        run: |
+          python -m venv /tmp/wheel-venv
+          /tmp/wheel-venv/bin/pip install "$(ls dist/*.whl)[api]"
+          cd /tmp
+          /tmp/wheel-venv/bin/python "$GITHUB_WORKSPACE/scripts/check_installed_package.py" "$GITHUB_WORKSPACE"
+          /tmp/wheel-venv/bin/capibara --info
+
       - uses: actions/upload-artifact@v4
         with:
           name: dist
