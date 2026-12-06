@@ -15,6 +15,8 @@ Target configuration:
 - Type: v6e-64 (ct6e-standard-4t)
 """
 
+from __future__ import annotations
+
 import os
 import sys
 import signal

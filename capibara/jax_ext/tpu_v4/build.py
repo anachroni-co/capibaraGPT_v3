@@ -8,9 +8,8 @@ import os
 import sys
 import argparse
 
-from capibara.jax.tpu_v4.builder import TpuV4Builder
-from capibara.jax.tpu_v4.build_config import TpuV4BuildConfig
-from capibara.jax.tpu_v4.performance_test import TpuV4PerformanceTest
+from capibara.jax_ext.tpu_v4.builder import TpuV4Builder
+from capibara.jax_ext.tpu_v4.build_config import TpuV4BuildConfig
 
 import logging
 logger = logging.getLogger(__name__)
@@ -45,13 +44,10 @@ def main():
     success = True
     
     if args.performance_test:
-        try:
-            results = TpuV4PerformanceTest.run_comprehensive_tests()
-            logger.info("\n" + "=" * 60)
-            logger.info("Performance test completed successfully!")
-        except Exception as e:
-            logger.error(f" Performance tests failed: {e}")
-            success = False
+        # The performance-test module (capibara.jax.tpu_v4.performance_test) was
+        # removed together with the old capibara.jax shim and has no replacement.
+        logger.error("Performance tests are not available in this build.")
+        success = False
         return
     
     # Generate build files

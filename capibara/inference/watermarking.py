@@ -27,7 +27,7 @@ except ImportError:
     # Fallback for direct module loading (tests)
     import sys
     from pathlib import Path
-    _utils_path = Path(__file__).parent.parent / 'utils'
+    _utils_path = Path(__file__).resolve().parents[2] / 'utils'
     if str(_utils_path) not in sys.path:
         sys.path.insert(0, str(_utils_path))
     from backends import boost_logits as _boost_logits

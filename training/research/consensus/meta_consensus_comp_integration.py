@@ -27,7 +27,7 @@ from .optimized_meta_consensus import (
 from .optimized_consensus_router import (
     OptimizedConsensusRouter, OptimizedRoutingConfig, OptimizedRoutingMode
 )
-from .tpu_v6_consensus_optimizer import (
+from ...tpu.tpu_v6_consensus_optimizer import (
     TPUv6ConsensusOptimizer, TPUv6ConsensusConfig, TPUConsensusMode
 )
 from .consensus_memory_manager import (
@@ -309,7 +309,7 @@ class MetaConsensusCompSystem:
         
         # TPU v6 optimizer (if enabled)
         if self.config.enable_tpu_v6:
-            from .tpu_v6_consensus_optimizer import create_tpu_v6_consensus_optimizer
+            from ...tpu.tpu_v6_consensus_optimizer import create_tpu_v6_consensus_optimizer
             self.tpu_optimizer = create_tpu_v6_consensus_optimizer(
                 tpu_cores=64,
                 consensus_mode=TPUConsensusMode.MESH_DISTRIBUTED
