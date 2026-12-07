@@ -178,14 +178,21 @@ if _AVAILABLE:
             v = v.reshape(B, L, H, D).transpose(0, 2, 1, 3)
 
             cos, sin = _make_rope_freqs(D, self.max_seq_len, self.dtype)
-            fixed = cache is not None and len(cache) == 3
+            ring = cache is not None and len(cache) == 4
+            fixed = cache is not None and len(cache) in (3, 4)
             offset = cache[2] if fixed else (0 if cache is None else cache[0].shape[2])
             if not fixed and offset + L > self.max_seq_len:
                 raise ValueError('KV cache capacity exceeded')
             cos, sin = lax.dynamic_slice_in_dim(cos, offset, L), lax.dynamic_slice_in_dim(sin, offset, L)
             q, k = _apply_rope(q, k, cos, sin)
 
-            if fixed:
+            if ring:
+                if L != 1:
+                    raise ValueError('Ring cache requires single-token steps')
+                slot = offset % cache[0].shape[2]
+                k = lax.dynamic_update_slice(cache[0], k.astype(cache[0].dtype), (0, 0, slot, 0))
+                v = lax.dynamic_update_slice(cache[1], v.astype(cache[1].dtype), (0, 0, slot, 0))
+            elif fixed:
                 k = lax.dynamic_update_slice(cache[0], k.astype(cache[0].dtype), (0, 0, offset, 0))
                 v = lax.dynamic_update_slice(cache[1], v.astype(cache[1].dtype), (0, 0, offset, 0))
             elif cache is not None:
@@ -195,6 +202,8 @@ if _AVAILABLE:
             attn = jnp.einsum("bhid,bhjd->bhij", q.astype(jnp.float32), k.astype(jnp.float32)) * scale
 
             causal = (jnp.arange(k.shape[2])[None, :] > (offset + jnp.arange(L))[:, None])[None, None]
+            if ring:
+                causal = (jnp.arange(k.shape[2]) > offset)[None, None, None, :]
             mask = causal if mask is None else (causal | mask.astype(bool))
             attn = jax.nn.softmax(jnp.where(mask, jnp.finfo(jnp.float32).min, attn), axis=-1)
             attn = jnp.where(mask, 0.0, attn).astype(v.dtype)
@@ -204,7 +213,7 @@ if _AVAILABLE:
             out = jnp.einsum("bhij,bhjd->bhid", attn, v)
             out = out.transpose(0, 2, 1, 3).reshape(B, L, self.hidden_size)
             out = nn.Dense(self.hidden_size, use_bias=False, dtype=self.dtype)(out)
-            next_cache = (k, v, offset + L) if fixed else (k, v)
+            next_cache = (k, v, offset + L, cache[3]) if ring else ((k, v, offset + L) if fixed else (k, v))
             return (out + residual, next_cache) if return_cache else out + residual
 
     # ---- SwiGLU MLP --------------------------------------------------------
