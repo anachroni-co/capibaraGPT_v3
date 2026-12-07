@@ -254,3 +254,39 @@ def test_latent_ring_local_parity():
         y,cache = model.apply(params,x[:,i:i+1],cache=cache,return_cache=True)
         ys.append(y)
     assert jnp.allclose(expected,jnp.concatenate(ys,axis=1),atol=2e-5,rtol=2e-5)
+
+
+@pytest.mark.parametrize("bits",[4,8])
+def test_cache_codec(bits):
+    from models.cache_quantization import quantize,dequantize,logical_bytes
+    x = jnp.array([[0.,0.,0.,0.,0.],[-2.,-1.,0.,1.,2.]])
+    q = jax.jit(lambda x:quantize(x,bits))(x)
+    y = dequantize(q,bits,5,jnp.float32)
+    assert y.shape == x.shape
+    assert jnp.all(jnp.abs(x-y)<=q.scales/2+1e-6)
+    assert sum(a.size*a.dtype.itemsize for a in q)==logical_bytes(x.shape,bits)
+
+@pytest.mark.parametrize("bits",[4,8])
+@pytest.mark.parametrize("mode",["mha","gqa","mla"])
+def test_quantized_ring(bits,mode):
+    from models.lmtp_flax import SlimFlaxModel
+    from models.hybrid_cache import init_cache,make_decode,cache_bytes
+    model = SlimFlaxModel(hidden_size=16,num_layers=2,num_heads=4,
+        intermediate_size=32,vocab_size=32,max_seq_len=8,ssm_layers=(0,),
+        mamba_d_state=4,num_kv_heads=2 if mode=="gqa" else None,
+        mla_rank=5 if mode=="mla" else None)
+    ids = jnp.ones((1,1),jnp.int32)
+    params = model.init(jax.random.PRNGKey(0),ids)
+    identity = dict(session_id="quant",model_revision="test")
+    cache = init_cache(model,1,3,sliding=True,bits=bits,**identity)
+    assert sum(a.size*a.dtype.itemsize for a in jax.tree_util.tree_leaves(cache.layers))==cache_bytes(model,1,3,sliding=True,bits=bits)
+    decode = make_decode(model)
+    for i in range(6):
+        old = cache
+        y,cache = decode(params,ids,cache,**identity)
+        assert jnp.all(jnp.isfinite(y))
+        for slot in range(3):
+            if slot != i%3:
+                for a,b in zip(old.layers[1][:2],cache.layers[1][:2]):
+                    assert jnp.array_equal(a.codes[:,:,slot],b.codes[:,:,slot])
+                    assert jnp.array_equal(a.scales[:,:,slot],b.scales[:,:,slot])
