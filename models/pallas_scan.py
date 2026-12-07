@@ -19,7 +19,7 @@ def pallas_scan(dt,A,B,C,x,valid,*,initial_state=None,reset=None,interpret=False
     if h.shape != (batch,dim,n) or reset.shape != valid.shape:
         raise ValueError("Invalid state or reset shape")
     dt,A,B,C,x = (v.astype(jnp.float32) for v in (dt,A,B,C,x))
-    def forward(dt,A,B,C,x,h):
+    def forward(dt,A,B,C,x,h,m,r):
         # One program per batch and channel tile; sequence loop stays local.
         def kernel(d,a,b,c,u,m,r,initial,y,final):
             state = initial[0,:,:]
@@ -41,9 +41,24 @@ def pallas_scan(dt,A,B,C,x,valid,*,initial_state=None,reset=None,interpret=False
         return pl.pallas_call(kernel,
             out_shape=(jax.ShapeDtypeStruct(x.shape,jnp.float32),jax.ShapeDtypeStruct(h.shape,jnp.float32)),
             grid=(batch,dim//tile),in_specs=(seq,aa,bc,bc,seq,mask,mask,state),
-            out_specs=(seq,state),interpret=interpret)(dt,A,B,C,x,valid.astype(jnp.int32),reset.astype(jnp.int32),h)
+            out_specs=(seq,state),interpret=interpret)(dt,A,B,C,x,m.astype(jnp.int32),r.astype(jnp.int32),h)
     # Masks are explicit arguments to avoid capturing traced values in custom VJP.
     def reference(dt,A,B,C,x,h,m,r):
         return selective_scan(dt,A,B,C,x,m,initial_state=h,reset=r,mode="sequential")
-    # Forward-only prototype: training must use reference until native VJP is validated.
-    return forward(dt,A,B,C,x,h)
+    @jax.custom_vjp
+    def differentiable(dt,A,B,C,x,h,m,r):
+        return forward(dt,A,B,C,x,h,m,r)
+
+    def fwd(dt,A,B,C,x,h,m,r):
+        args = (dt,A,B,C,x,h,m,r)
+        return forward(*args), args
+
+    def bwd(args,cotangents):
+        dt,A,B,C,x,h,m,r = args
+        def replay(dt,A,B,C,x,h):
+            return reference(dt,A,B,C,x,h,m,r)
+        _, pullback = jax.vjp(replay,dt,A,B,C,x,h)
+        return (*pullback(cotangents),None,None)
+
+    differentiable.defvjp(fwd,bwd)
+    return differentiable(dt,A,B,C,x,h,valid.astype(bool),reset)
