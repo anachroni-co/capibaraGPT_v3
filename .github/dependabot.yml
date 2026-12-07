@@ -1,0 +1,12 @@
+# Las acciones de los workflows están fijadas a un SHA completo (lo exige la política
+# de Actions). Dependabot abre un PR cuando sale una versión nueva y actualiza tanto
+# el SHA como el comentario "# vX.Y.Z".
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
