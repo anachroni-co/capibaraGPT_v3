@@ -41,6 +41,7 @@ class ModelConfig:
     
     # Initialize weights
     initializer_range: float = 0.02
+    num_kv_heads: Optional[int] = None  # None preserves MHA
 
 @dataclass
 class NeuroAdaptiveConfig(ModelConfig):
