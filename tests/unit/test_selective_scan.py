@@ -49,3 +49,44 @@ def test_streaming_and_padding(mode):
     assert jnp.allclose(h,h2,atol=1e-5)
     _,held = selective_scan(dt,A,B,C,x,jnp.zeros_like(valid),mode=mode,initial_state=h)
     assert jnp.array_equal(held,h)
+
+
+@pytest.mark.parametrize("mode", ["reference","sequential","associative","chunked"])
+def test_document_reset(mode):
+    dt = jnp.full((1,9,2), .1)
+    A = -jnp.ones((2,3))
+    B = C = jnp.ones((1,9,3))
+    x = jnp.arange(18,dtype=jnp.float32).reshape(1,9,2)
+    valid = jnp.ones((1,9),dtype=bool)
+    reset = jnp.zeros_like(valid).at[:,5].set(True)
+    y,h = selective_scan(dt,A,B,C,x,valid,reset=reset,mode=mode,chunk_size=4)
+    z,k = selective_scan(dt[:,5:],A,B[:,5:],C[:,5:],x[:,5:],valid[:,5:],mode=mode,chunk_size=4)
+    assert jnp.allclose(y[:,5:],z,atol=1e-5)
+    assert jnp.allclose(h,k,atol=1e-5)
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32,jnp.bfloat16])
+def test_mamba_block_streaming(dtype):
+    from models.lmtp_flax import FlaxMambaBlock
+    model = FlaxMambaBlock(hidden_size=8,d_state=4,dtype=dtype)
+    x = jax.random.normal(jax.random.PRNGKey(1),(1,9,8)).astype(dtype)
+    params = model.init(jax.random.PRNGKey(2),x)
+    y,h = model.apply(params,x,return_state=True)
+    a,s = model.apply(params,x[:,:5],return_state=True)
+    b,t = model.apply(params,x[:,5:],initial_state=s,return_state=True)
+    assert jnp.allclose(y,jnp.concatenate([a,b],axis=1),atol=2e-3,rtol=2e-3)
+    for u,v in zip(h,t):
+        assert jnp.allclose(u,v,atol=2e-3,rtol=2e-3)
+
+
+def test_hybrid_document_isolation():
+    from models.lmtp_flax import SlimFlaxModel
+    model = SlimFlaxModel(hidden_size=16,num_layers=2,num_heads=2,
+                         intermediate_size=32,vocab_size=32,max_seq_len=16,
+                         ssm_layers=(0,),mamba_d_state=4)
+    ids = jnp.array([[1,2,3,4,5,6]])
+    reset = jnp.array([[1,0,0,1,0,0]],dtype=bool)
+    params = model.init(jax.random.PRNGKey(3),ids)
+    y = model.apply(params,ids,document_reset=reset)
+    z = model.apply(params,ids.at[:,:3].set(9),document_reset=reset)
+    assert jnp.allclose(y[:,3:],z[:,3:],atol=1e-5)
