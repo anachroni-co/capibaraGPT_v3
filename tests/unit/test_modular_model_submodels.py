@@ -82,3 +82,20 @@ def test_plain_modules_are_still_called_directly(model, inputs):
     with pytest.raises(TypeError):
         model.module_names[id(model.active_modules[1])] = "plain"
         model.load_module_weights("plain", "unused")
+
+def test_incompatible_modules_are_reported_not_silently_loaded(monkeypatch, caplog):
+    import logging
+
+    monkeypatch.setattr(modular_model, "TOML_AVAILABLE", False)
+    monkeypatch.setattr(modular_model, "toml", None, raising=False)
+    config = modular_model.ModularConfig()
+    config.active_module_names = ["adaptive", "semiotic", "unknown"]
+
+    with caplog.at_level(logging.WARNING):
+        model = modular_model.ModularCapibaraModel(config)
+
+    assert model.active_modules == []
+    assert "AdaptiveSubmodel expects a dict of modality tensors" in caplog.text
+    assert "MnemosyneSemioModule is an analysis component" in caplog.text
+    assert "unknown" in caplog.text
+
