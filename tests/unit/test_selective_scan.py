@@ -114,3 +114,30 @@ def test_hybrid_cache_parity(dtype):
     assert cache[1][0].shape[2] == 3
     with pytest.raises(ValueError):
         model.apply(params,ids,attention_mask=jnp.ones_like(ids),return_cache=True)
+
+
+@pytest.mark.parametrize("ssm_layers", [(0,), (0,1), ()])
+def test_fixed_hybrid_cache(ssm_layers):
+    from models.lmtp_flax import SlimFlaxModel
+    from models.hybrid_cache import init_cache, make_decode
+    model = SlimFlaxModel(hidden_size=16,num_layers=2,num_heads=2,
+                         intermediate_size=32,vocab_size=32,max_seq_len=8,
+                         ssm_layers=ssm_layers,mamba_d_state=4)
+    ids = jnp.array([[1,2,3,4,5,6]])
+    params = model.init(jax.random.PRNGKey(9),ids)
+    full = model.apply(params,ids)
+    identity = dict(session_id="test",model_revision="revision")
+    cache = init_cache(model,1,6,**identity)
+    decode = make_decode(model)
+    outputs = []
+    shapes = jax.tree_util.tree_map(lambda x:x.shape,cache.layers)
+    for i in range(6):
+        y,cache = decode(params,ids[:,i:i+1],cache,**identity)
+        outputs.append(y)
+        assert jax.tree_util.tree_map(lambda x:x.shape,cache.layers) == shapes
+    assert cache.position == 6
+    assert jnp.allclose(full,jnp.concatenate(outputs,axis=1),atol=2e-5,rtol=2e-5)
+    with pytest.raises(ValueError,match="capacity"):
+        decode(params,ids[:,:1],cache,**identity)
+    with pytest.raises(ValueError,match="identity"):
+        decode(params,ids[:,:1],cache,session_id="other",model_revision="revision")
