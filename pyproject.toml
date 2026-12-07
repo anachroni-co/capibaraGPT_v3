@@ -1,16 +1,17 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel", "setuptools-scm>=8.0"]
+requires = ["setuptools>=77.0", "wheel", "setuptools-scm>=8.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "capibaragpt"
+name = "capibara"
 dynamic = ["version"]
-description = "CapibaraGPT - Advanced Modular AI System with TPU/GPU Support"
+description = "CapibaraGPT v3 - multi-backend LLM framework (CPU, GPU, TPU)"
 readme = "README.md"
-license = {file = "LICENSE"}
+license = "LicenseRef-CapibaraGPT-Dual-License"
+license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [
-    {name = "CapibaraGPT Team", email = "team@capibaragpt.io"}
+    {name = "Anachroni s.coop"}
 ]
 keywords = [
     "ai", "deep-learning", "transformer", "mamba", "tpu", "gpu",
@@ -19,7 +20,6 @@ keywords = [
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
-    "License :: Other/Proprietary License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
@@ -72,6 +72,12 @@ gpu = [
     "peft>=0.7.0",
 ]
 
+# HTTP API (capibara-api entry point)
+api = [
+    "fastapi>=0.110.0",
+    "uvicorn>=0.27.0",
+]
+
 # Mamba/SSM support
 mamba = [
     "mamba-ssm>=1.2.0",
@@ -103,7 +109,7 @@ docs = [
 
 # All dependencies
 all = [
-    "capibaragpt[tpu,gpu,mamba,dev,docs]",
+    "capibara[tpu,gpu,mamba,api,dev,docs]",
 ]
 
 [project.scripts]
@@ -117,15 +123,21 @@ capibara-api = "capibara.mvp_api:run"
 
 [project.urls]
 Homepage = "https://github.com/anachroni-co/capibaraGPT_v3"
-Documentation = "https://capibaragpt.readthedocs.io"
+Documentation = "https://anachroni-co.github.io/capibaraGPT_v3/"
 Repository = "https://github.com/anachroni-co/capibaraGPT_v3"
 Issues = "https://github.com/anachroni-co/capibaraGPT_v3/issues"
 
 [tool.setuptools.packages.find]
-include = ["capibara*", "core*", "config*", "utils*", "training*", "benchmarks*", "layers*", "sub_models*", "interfaces*", "modules*"]
+include = ["capibara*", "core*", "config*", "utils*", "training*", "benchmarks*", "layers*", "sub_models*", "interfaces*", "modules*", "inference*", "prompts*", "models*", "pipeline*"]
 exclude = ["tests*", "docs*"]
 
+[tool.setuptools.exclude-package-data]
+# Prebuilt Cython kernels are linux/x86_64/CPython 3.11 only; the wheel is
+# pure-Python (py3-none-any) and the kernels fall back to Python when missing.
+"*" = ["*.so", "*.pyd"]
+
 [tool.setuptools_scm]
+# Version comes from the git tag (v3.0.0 -> 3.0.0). See .github/workflows/publish.yml.
 write_to = "_version.py"
 version_scheme = "python-simplified-semver"
 local_scheme = "dirty-tag"

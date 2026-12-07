@@ -1,0 +1,85 @@
+name: Publish to PyPI
+
+# Publishes the `capibara` package to PyPI when a GitHub Release is published.
+# The version is taken from the release tag by setuptools-scm (v3.0.0 -> 3.0.0).
+#
+# One-time setup on PyPI (project "capibara" -> Settings -> Publishing ->
+# Add a new publisher -> GitHub):
+#   Owner: anachroni-co   Repository: capibaraGPT_v3
+#   Workflow: publish.yml Environment: pypi
+# No API token is stored in the repository (Trusted Publishing / OIDC).
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build distributions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # setuptools-scm needs the tags
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build tools
+        run: python -m pip install --upgrade pip build twine setuptools-scm
+
+      - name: Check that the tag matches the package version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          VERSION=$(python -m setuptools_scm)
+          echo "Tag: $TAG  Version: $VERSION"
+          if [ "${TAG#v}" != "$VERSION" ]; then
+            echo "::error::Release tag $TAG does not match package version $VERSION"
+            exit 1
+          fi
+
+      - name: Build sdist and wheel
+        run: python -m build
+
+      - name: Check distributions
+        run: python -m twine check --strict dist/*
+
+      - name: Smoke-test the installed wheel
+        # Installs the wheel in a clean venv and imports it from outside the
+        # repo, so a module that needs an unpackaged folder fails here and
+        # not after the release is on PyPI.
+        run: |
+          python -m venv /tmp/wheel-venv
+          /tmp/wheel-venv/bin/pip install "$(ls dist/*.whl)[api]"
+          cd /tmp
+          /tmp/wheel-venv/bin/python "$GITHUB_WORKSPACE/scripts/check_installed_package.py" "$GITHUB_WORKSPACE"
+          /tmp/wheel-venv/bin/capibara --info
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/capibara/
+    permissions:
+      id-token: write  # required for Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@release/v1
