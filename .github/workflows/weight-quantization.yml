@@ -3,12 +3,16 @@ on:
   pull_request:
     paths:
       - 'models/weight_quantization.py'
+      - 'models/quantized_checkpoint.py'
+      - 'tests/unit/test_quantized_checkpoint.py'
       - 'tests/unit/test_weight_quantization.py'
       - '.github/workflows/weight-quantization.yml'
   push:
     branches: [fix/canonical-core-stabilization]
     paths:
       - 'models/weight_quantization.py'
+      - 'models/quantized_checkpoint.py'
+      - 'tests/unit/test_quantized_checkpoint.py'
       - 'tests/unit/test_weight_quantization.py'
       - '.github/workflows/weight-quantization.yml'
 permissions:
@@ -22,4 +26,4 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install numpy pytest
-      - run: python -m pytest tests/unit/test_weight_quantization.py -v
+      - run: python -m pytest tests/unit/test_weight_quantization.py tests/unit/test_quantized_checkpoint.py -v
