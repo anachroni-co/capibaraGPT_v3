@@ -158,24 +158,29 @@ if _AVAILABLE:
         rms_norm_eps: float = 1e-5
         dropout_rate: float = 0.0
         dtype: jnp.dtype = jnp.float32
+        num_kv_heads: Optional[int] = None
 
         @nn.compact
         def __call__(self, x, mask=None, deterministic: bool = True, *, cache=None, return_cache=False):
             B, L, _ = x.shape
             H = self.num_heads
+            K = H if self.num_kv_heads is None else self.num_kv_heads
+            if K <= 0 or H % K or self.hidden_size % H:
+                raise ValueError('Invalid grouped attention dimensions')
+            G = H // K
             D = self.hidden_size // H
 
             residual = x
             x = FlaxRMSNorm(self.hidden_size, self.rms_norm_eps, self.dtype)(x)
 
             q = nn.Dense(self.hidden_size, use_bias=False, dtype=self.dtype)(x)
-            k = nn.Dense(self.hidden_size, use_bias=False, dtype=self.dtype)(x)
-            v = nn.Dense(self.hidden_size, use_bias=False, dtype=self.dtype)(x)
+            k = nn.Dense(K * D, use_bias=False, dtype=self.dtype)(x)
+            v = nn.Dense(K * D, use_bias=False, dtype=self.dtype)(x)
 
             # Reshape to (B, H, L, D)
             q = q.reshape(B, L, H, D).transpose(0, 2, 1, 3)
-            k = k.reshape(B, L, H, D).transpose(0, 2, 1, 3)
-            v = v.reshape(B, L, H, D).transpose(0, 2, 1, 3)
+            k = k.reshape(B, L, K, D).transpose(0, 2, 1, 3)
+            v = v.reshape(B, L, K, D).transpose(0, 2, 1, 3)
 
             cos, sin = _make_rope_freqs(D, self.max_seq_len, self.dtype)
             ring = cache is not None and len(cache) == 4
@@ -199,7 +204,8 @@ if _AVAILABLE:
                 k = jnp.concatenate([cache[0], k], axis=2)
                 v = jnp.concatenate([cache[1], v], axis=2)
             scale = D ** -0.5
-            attn = jnp.einsum("bhid,bhjd->bhij", q.astype(jnp.float32), k.astype(jnp.float32)) * scale
+            attn = jnp.einsum("bkgid,bkjd->bkgij", q.reshape(B,K,G,L,D).astype(jnp.float32), k.astype(jnp.float32)) * scale
+            attn = attn.reshape(B,H,L,k.shape[2])
 
             causal = (jnp.arange(k.shape[2])[None, :] > (offset + jnp.arange(L))[:, None])[None, None]
             if ring:
@@ -210,7 +216,7 @@ if _AVAILABLE:
             if self.dropout_rate > 0 and not deterministic:
                 attn = nn.Dropout(self.dropout_rate)(attn, deterministic=False)
 
-            out = jnp.einsum("bhij,bhjd->bhid", attn, v)
+            out = jnp.einsum("bkgij,bkjd->bkgid", attn.reshape(B,K,G,L,k.shape[2]), v).reshape(B,H,L,D)
             out = out.transpose(0, 2, 1, 3).reshape(B, L, self.hidden_size)
             out = nn.Dense(self.hidden_size, use_bias=False, dtype=self.dtype)(out)
             next_cache = (k, v, offset + L, cache[3]) if ring else ((k, v, offset + L) if fixed else (k, v))
@@ -244,12 +250,14 @@ if _AVAILABLE:
         rms_norm_eps: float = 1e-5
         dropout_rate: float = 0.0
         dtype: jnp.dtype = jnp.float32
+        num_kv_heads: Optional[int] = None
 
         @nn.compact
         def __call__(self, x, mask=None, deterministic: bool = True, *, cache=None, return_cache=False):
             x = FlaxSlimAttention(
                 self.hidden_size, self.num_heads, self.max_seq_len,
                 self.rms_norm_eps, self.dropout_rate, self.dtype,
+                num_kv_heads=self.num_kv_heads,
             )(x, mask=mask, deterministic=deterministic, cache=cache, return_cache=return_cache)
             if return_cache:
                 x, next_cache = x
@@ -361,6 +369,7 @@ if _AVAILABLE:
         mamba_expand: int = 2
         tie_embeddings: bool = True
         dtype: jnp.dtype = jnp.float32
+        num_kv_heads: Optional[int] = None
 
         scan_mode: str = 'sequential'
         scan_chunk_size: int = 64
@@ -371,6 +380,7 @@ if _AVAILABLE:
                 hidden_size=cfg.hidden_size,
                 num_layers=cfg.num_layers,
                 num_heads=cfg.num_heads,
+                num_kv_heads=getattr(cfg, 'num_kv_heads', None),
                 intermediate_size=getattr(cfg, 'intermediate_size', 4 * cfg.hidden_size),
                 vocab_size=cfg.vocab_size,
                 max_seq_len=getattr(cfg, 'max_seq_len', getattr(cfg, 'max_position_embeddings', 2048)),
@@ -461,6 +471,7 @@ if _AVAILABLE:
                         self.rms_norm_eps,
                         self.dropout,
                         self.dtype,
+                        num_kv_heads=self.num_kv_heads,
                         name=f"transformer_{i}",
                     )(x, mask=None if streaming else mask, deterministic=deterministic,
                       cache=None if cache is None else cache[i], return_cache=streaming)
