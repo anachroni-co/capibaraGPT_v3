@@ -11,9 +11,9 @@ Experimental open-source foundation model stack for research and education.
 - Optional services and integrations.
 - Test and benchmark suites.
 
-## Live Repository Metrics
+## Historical Repository Snapshot
 
-Last refreshed: `2026-04-20`
+Snapshot date: `2026-04-20` (historical, not live metrics). The file counts, LOC figures, and folder breakdown below describe the repository at that date and must not be used as current repository measurements.
 
 ### Snapshot
 
