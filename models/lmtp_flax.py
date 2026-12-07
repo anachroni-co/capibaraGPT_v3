@@ -126,8 +126,9 @@ if _AVAILABLE:
         @nn.compact
         def __call__(self, x):
             scale = self.param("scale", nn.initializers.ones, (self.dim,))
-            rms = jnp.sqrt(jnp.mean(x ** 2, axis=-1, keepdims=True) + self.eps)
-            return scale * x / rms
+            xf = x.astype(jnp.float32)
+            rms = jnp.sqrt(jnp.mean(xf ** 2, axis=-1, keepdims=True) + self.eps)
+            return (scale * xf / rms).astype(self.dtype)
 
     # ---- Rotary Positional Embedding ----------------------------------------
 
@@ -181,11 +182,12 @@ if _AVAILABLE:
             q, k = _apply_rope(q, k, cos, sin)
 
             scale = D ** -0.5
-            attn = jnp.einsum("bhid,bhjd->bhij", q, k) * scale
+            attn = jnp.einsum("bhid,bhjd->bhij", q.astype(jnp.float32), k.astype(jnp.float32)) * scale
 
-            if mask is not None:
-                attn = jnp.where(mask, jnp.finfo(self.dtype).min, attn)
-            attn = jax.nn.softmax(attn, axis=-1)
+            causal = jnp.triu(jnp.ones((L, L), dtype=bool), k=1)[None, None]
+            mask = causal if mask is None else (causal | mask.astype(bool))
+            attn = jax.nn.softmax(jnp.where(mask, jnp.finfo(jnp.float32).min, attn), axis=-1)
+            attn = jnp.where(mask, 0.0, attn).astype(v.dtype)
             if self.dropout_rate > 0 and not deterministic:
                 attn = nn.Dropout(self.dropout_rate)(attn, deterministic=False)
 
@@ -260,6 +262,8 @@ if _AVAILABLE:
             # in_proj splits into x_part and z gate
             xz = nn.Dense(d_inner * 2, use_bias=False, dtype=self.dtype)(x)
             x_part, z = xz[..., :d_inner], xz[..., d_inner:]
+            valid = jnp.ones((B, L), dtype=bool) if mask is None else mask.astype(bool)
+            x_part = jnp.where(valid[..., None], x_part, 0)
 
             # Depthwise conv1d (causal)
             conv_w = self.param(
@@ -308,8 +312,8 @@ if _AVAILABLE:
 
             # Sequential scan via lax.scan (replaces Python for-loop)
             def scan_fn(h, t_inputs):
-                dA_t, dB_t, x_t, C_t = t_inputs   # shapes: (B,d,N), (B,d,N), (B,d), (B,N)
-                h = dA_t * h + dB_t * x_t[..., None]
+                dA_t, dB_t, x_t, C_t, valid_t = t_inputs   # shapes: (B,d,N), (B,d,N), (B,d), (B,N)
+                h = jnp.where(valid_t[:, None, None], dA_t * h + dB_t * x_t[..., None], h)
                 y = jnp.einsum("bdn,bn->bd", h, C_t.astype(jnp.float32))
                 return h, y
 
@@ -322,7 +326,8 @@ if _AVAILABLE:
                     dA.transpose(1, 0, 2, 3),           # (L, B, d_inner, d_state)
                     dB.transpose(1, 0, 2, 3),
                     x_conv.transpose(1, 0, 2),           # (L, B, d_inner)
-                    C_mat.transpose(1, 0, 2),            # (L, B, d_state)
+                    C_mat.transpose(1, 0, 2),
+                    valid.T,            # (L, B, d_state)
                 ),
             )
             y = ys.transpose(1, 0, 2)                   # (B, L, d_inner)
@@ -330,7 +335,7 @@ if _AVAILABLE:
             y = y * jax.nn.silu(z)
 
             out = nn.Dense(self.hidden_size, use_bias=False, dtype=self.dtype)(y)
-            return out + residual
+            return jnp.where(valid[..., None], out + residual, 0)
 
     # ---- SlimFlaxModel (backbone) ------------------------------------------
 
@@ -389,6 +394,11 @@ if _AVAILABLE:
         ):
             B, L = input_ids.shape
 
+            if L > self.max_seq_len or self.hidden_size % self.num_heads or (self.hidden_size // self.num_heads) % 2:
+                raise ValueError('Invalid sequence length or RoPE head dimension')
+            valid = jnp.ones((B, L), dtype=bool) if attention_mask is None else attention_mask.astype(bool)
+            if valid.shape != (B, L):
+                raise ValueError('attention_mask must have shape (batch, sequence)')
             # Causal mask
             mask = jnp.triu(jnp.ones((L, L), dtype=bool), k=1)  # (L, L)
             mask = mask[None, None, :, :]                          # (1, 1, L, L)
@@ -397,10 +407,8 @@ if _AVAILABLE:
                 pad = (attention_mask[:, None, None, :] == 0)
                 mask = mask | pad
 
-            x = nn.Embed(
-                self.vocab_size, self.hidden_size,
-                dtype=self.dtype, name="embed",
-            )(input_ids)
+            embed = nn.Embed(self.vocab_size, self.hidden_size, dtype=self.dtype, name='embed')
+            x = jnp.where(valid[..., None], embed(input_ids), 0)
 
             for i in range(self.num_layers):
                 use_mamba = (i in self.ssm_layers if self.ssm_layers is not None else
@@ -414,7 +422,7 @@ if _AVAILABLE:
                         rms_norm_eps=self.rms_norm_eps,
                         dtype=self.dtype,
                         name=f"mamba_{i}",
-                    )(x, deterministic=deterministic)
+                    )(x, mask=valid, deterministic=deterministic)
                 else:
                     x = FlaxTransformerBlock(
                         self.hidden_size,
@@ -431,8 +439,8 @@ if _AVAILABLE:
                 self.hidden_size, self.rms_norm_eps, self.dtype, name="norm"
             )(x)
 
-            # LM head — weight tying handled externally via params sharing
-            logits = nn.Dense(
+            hidden = jnp.where(valid[..., None], hidden, 0)
+            logits = embed.attend(hidden) if self.tie_embeddings else nn.Dense(
                 self.vocab_size, use_bias=False, dtype=self.dtype, name="lm_head"
             )(hidden)
 
