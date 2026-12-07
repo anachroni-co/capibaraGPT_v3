@@ -16,9 +16,16 @@ class HybridCache:
     sliding: bool = False
 
 
+def kv_heads(model):
+    k = model.num_heads if model.num_kv_heads is None else model.num_kv_heads
+    if k <= 0 or model.num_heads % k or model.hidden_size % model.num_heads:
+        raise ValueError('Invalid grouped attention dimensions')
+    return k
+
+
 def signature(model):
     return (model.num_layers, model.hidden_size, model.num_heads,
-            model.max_seq_len, model.ssm_layers, model.mamba_every_n,
+            kv_heads(model), model.max_seq_len, model.ssm_layers, model.mamba_every_n,
             model.mamba_expand, model.mamba_d_state, model.mamba_d_conv,
             str(model.dtype))
 
@@ -37,7 +44,7 @@ def init_cache(model, batch_size, capacity, *, session_id, model_revision, slidi
             layers.append((jnp.zeros((batch_size,d,model.mamba_d_state),jnp.float32),
                            jnp.zeros((batch_size,model.mamba_d_conv-1,d),model.dtype)))
         else:
-            shape = (batch_size,model.num_heads,capacity,model.hidden_size//model.num_heads)
+            shape = (batch_size,kv_heads(model),capacity,model.hidden_size//model.num_heads)
             layers.append((jnp.zeros(shape,model.dtype),jnp.zeros(shape,model.dtype),
                            jnp.array(0,jnp.int32)))
     if sliding:
@@ -76,7 +83,7 @@ def make_decode(model):
                 if layer[0].dtype != jnp.float32 or layer[1].dtype != jnp.dtype(model.dtype):
                     raise ValueError("Invalid SSM dtype")
             else:
-                shape = (cache.batch_size,model.num_heads,cache.capacity,model.hidden_size//model.num_heads)
+                shape = (cache.batch_size,kv_heads(model),cache.capacity,model.hidden_size//model.num_heads)
                 if len(layer) != (4 if cache.sliding else 3) or layer[0].shape != shape or layer[1].shape != shape or layer[2].shape != ():
                     raise ValueError("Invalid KV state shape")
                 if layer[0].dtype != jnp.dtype(model.dtype) or layer[1].dtype != jnp.dtype(model.dtype):
@@ -101,7 +108,7 @@ def cache_bytes(model, batch_size, capacity, *, sliding=False):
             d = model.hidden_size * model.mamba_expand
             total += batch_size*d*(4*model.mamba_d_state+size*(model.mamba_d_conv-1))
         else:
-            total += 2*batch_size*capacity*model.num_heads*(model.hidden_size//model.num_heads)*size+4+int(sliding)
+            total += 2*batch_size*capacity*kv_heads(model)*(model.hidden_size//model.num_heads)*size+4+int(sliding)
     return total
 
 
