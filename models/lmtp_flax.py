@@ -224,6 +224,67 @@ if _AVAILABLE:
 
     # ---- SwiGLU MLP --------------------------------------------------------
 
+    class FlaxLatentAttention(nn.Module):
+        """Experimental MLA-style attention with decoupled shared RoPE key."""
+        hidden_size: int
+        num_heads: int
+        max_seq_len: int
+        latent_rank: int
+        rms_norm_eps: float = 1e-5
+        dropout_rate: float = 0.0
+        dtype: jnp.dtype = jnp.float32
+
+        @nn.compact
+        def __call__(self, x, mask=None, deterministic=True, *, cache=None, return_cache=False):
+            B,L,_ = x.shape
+            H = self.num_heads
+            D = self.hidden_size // H
+            R = self.latent_rank
+            if R <= 0 or self.hidden_size % H or D % 2:
+                raise ValueError("Invalid latent attention dimensions")
+            residual = x
+            x = FlaxRMSNorm(self.hidden_size,self.rms_norm_eps,self.dtype)(x)
+            c = nn.Dense(R,use_bias=False,dtype=self.dtype,name="kv_down")(x)[:,None]
+            c = FlaxRMSNorm(R,self.rms_norm_eps,self.dtype,name="latent_norm")(c)
+            qr = nn.Dense(H*D,use_bias=False,dtype=self.dtype,name="q_rope")(x).reshape(B,L,H,D).transpose(0,2,1,3)
+            kr = nn.Dense(D,use_bias=False,dtype=self.dtype,name="k_rope")(x)[:,None]
+            q = nn.Dense(H*D,use_bias=False,dtype=self.dtype,name="q_content")(x).reshape(B,L,H,D).transpose(0,2,1,3)
+            wk = self.param("key_up",nn.initializers.lecun_normal(),(R,H,D)).astype(self.dtype)
+            wv = self.param("value_up",nn.initializers.lecun_normal(),(R,H,D)).astype(self.dtype)
+            ring = cache is not None and len(cache)==4
+            fixed = cache is not None and len(cache) in (3,4)
+            offset = cache[2] if fixed else (0 if cache is None else cache[0].shape[2])
+            if not fixed and offset+L > self.max_seq_len:
+                raise ValueError("Latent cache capacity exceeded")
+            cos,sin = _make_rope_freqs(D,self.max_seq_len,self.dtype)
+            qr,kr = _apply_rope(qr,kr,lax.dynamic_slice_in_dim(cos,offset,L),lax.dynamic_slice_in_dim(sin,offset,L))
+            if fixed:
+                if ring and L != 1:
+                    raise ValueError("Ring cache requires single-token steps")
+                slot = offset % cache[0].shape[2] if ring else offset
+                c = lax.dynamic_update_slice(cache[0],c.astype(cache[0].dtype),(0,0,slot,0))
+                kr = lax.dynamic_update_slice(cache[1],kr.astype(cache[1].dtype),(0,0,slot,0))
+            elif cache is not None:
+                c = jnp.concatenate((cache[0],c),axis=2)
+                kr = jnp.concatenate((cache[1],kr),axis=2)
+            # Absorb key up-projection into queries; never expand cached keys/values.
+            qc = jnp.einsum("bhid,rhd->bhir",q.astype(jnp.float32),wk.astype(jnp.float32))
+            scores = (jnp.einsum("bhir,bjr->bhij",qc,c[:,0].astype(jnp.float32)) +
+                      jnp.einsum("bhid,bjd->bhij",qr.astype(jnp.float32),kr[:,0].astype(jnp.float32))) * ((2*D)**-0.5)
+            causal = (jnp.arange(c.shape[2])[None,:] > (offset+jnp.arange(L))[:,None])[None,None]
+            if ring:
+                causal = (jnp.arange(c.shape[2]) > offset)[None,None,None,:]
+            mask = causal if mask is None else causal | mask.astype(bool)
+            weights = jax.nn.softmax(jnp.where(mask,jnp.finfo(jnp.float32).min,scores),axis=-1)
+            weights = jnp.where(mask,0.,weights)
+            if self.dropout_rate > 0 and not deterministic:
+                weights = nn.Dropout(self.dropout_rate)(weights,deterministic=False)
+            z = jnp.einsum("bhij,bjr->bhir",weights,c[:,0].astype(jnp.float32))
+            out = jnp.einsum("bhir,rhd->bhid",z,wv.astype(jnp.float32)).transpose(0,2,1,3).reshape(B,L,self.hidden_size)
+            out = nn.Dense(self.hidden_size,use_bias=False,dtype=self.dtype,name="out")(out)
+            nxt = (c,kr,offset+L,cache[3]) if ring else ((c,kr,offset+L) if fixed else (c,kr))
+            return (out+residual,nxt) if return_cache else out+residual
+
     class FlaxSlimMLP(nn.Module):
         hidden_size: int
         intermediate_size: int
@@ -251,10 +312,15 @@ if _AVAILABLE:
         dropout_rate: float = 0.0
         dtype: jnp.dtype = jnp.float32
         num_kv_heads: Optional[int] = None
+        mla_rank: Optional[int] = None
 
         @nn.compact
         def __call__(self, x, mask=None, deterministic: bool = True, *, cache=None, return_cache=False):
-            x = FlaxSlimAttention(
+            if self.mla_rank is not None:
+                x = FlaxLatentAttention(self.hidden_size,self.num_heads,self.max_seq_len,self.mla_rank,
+                    self.rms_norm_eps,self.dropout_rate,self.dtype)(x,mask=mask,deterministic=deterministic,cache=cache,return_cache=return_cache)
+            else:
+                x = FlaxSlimAttention(
                 self.hidden_size, self.num_heads, self.max_seq_len,
                 self.rms_norm_eps, self.dropout_rate, self.dtype,
                 num_kv_heads=self.num_kv_heads,
@@ -370,6 +436,7 @@ if _AVAILABLE:
         tie_embeddings: bool = True
         dtype: jnp.dtype = jnp.float32
         num_kv_heads: Optional[int] = None
+        mla_rank: Optional[int] = None
 
         scan_mode: str = 'sequential'
         scan_chunk_size: int = 64
@@ -381,6 +448,7 @@ if _AVAILABLE:
                 num_layers=cfg.num_layers,
                 num_heads=cfg.num_heads,
                 num_kv_heads=getattr(cfg, 'num_kv_heads', None),
+                mla_rank=getattr(cfg, 'mla_rank', None),
                 intermediate_size=getattr(cfg, 'intermediate_size', 4 * cfg.hidden_size),
                 vocab_size=cfg.vocab_size,
                 max_seq_len=getattr(cfg, 'max_seq_len', getattr(cfg, 'max_position_embeddings', 2048)),
@@ -472,6 +540,7 @@ if _AVAILABLE:
                         self.dropout,
                         self.dtype,
                         num_kv_heads=self.num_kv_heads,
+                        mla_rank=self.mla_rank,
                         name=f"transformer_{i}",
                     )(x, mask=None if streaming else mask, deterministic=deterministic,
                       cache=None if cache is None else cache[i], return_cache=streaming)
