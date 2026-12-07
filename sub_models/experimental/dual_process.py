@@ -190,13 +190,18 @@ class DualProcessThinkingFinal(nn.Module, ISubModel):
         object.__setattr__(self, "_loaded_params", params)
         return True
 
+    @property
+    def loaded_params(self) -> Optional[Dict[str, Any]]:
+        """Parameters loaded by ``load_model`` (None if nothing was loaded)."""
+        return getattr(self, "_loaded_params", None)
+
     def predict(self, inputs: Any) -> Any:
         """Run inference with the weights from ``load_model``.
 
         Accepts ``(batch, seq_len, hidden_size)`` or ``(seq_len, hidden_size)``
         and returns the output representation with the same shape.
         """
-        params = getattr(self, "_loaded_params", None)
+        params = self.loaded_params
         if params is None:
             raise RuntimeError("No weights loaded: call load_model() before predict().")
         x = jnp.asarray(inputs, dtype=jnp.float32)

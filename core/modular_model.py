@@ -15,9 +15,16 @@ except ImportError:
     TOML_AVAILABLE = False
 
 try:
+    import jax
     import jax.numpy as jnp
 except ImportError:
+    jax = None
     import numpy as jnp
+
+try:
+    from flax import linen as flax_nn
+except ImportError:
+    flax_nn = None
 from capibara.core.memory_monitors import CoreIntegratedMemoryMonitor
 from capibara.core.metrics import MetricsCollector
 from capibara.core.module_registry import ModuleRegistry
@@ -106,8 +113,12 @@ class ModularCapibaraModel:
         if self.config.enable_moe:
             self._init_moe()
         
-        # Active modules
+        # Active modules. Flax sub-models are stateless: their parameters are
+        # kept here, keyed by module name, and passed to ``module.apply``.
         self.active_modules: List[IModule] = []
+        self.module_names: Dict[int, str] = {}
+        self.module_params: Dict[str, Any] = {}
+        self._rng = jax.random.PRNGKey(0) if jax is not None else None
         self._load_active_modules()
 
     def _init_moe(self):
@@ -137,8 +148,8 @@ class ModularCapibaraModel:
         available_modules = {}
         
         try:
-            from capibara.sub_models.experimental.dual_process import DualProcessThinking
-            available_modules["dual_process"] = DualProcessThinking
+            from capibara.sub_models.experimental.dual_process import DualProcessThinkingFinal
+            available_modules["dual_process"] = DualProcessThinkingFinal
         except ImportError:
             pass
         
@@ -161,10 +172,67 @@ class ModularCapibaraModel:
                     self.registry.register(name, available_modules[name])
                     module = self.registry.create_module(name, hidden_size=self.config.hidden_size)
                     self.active_modules.append(module)
+                    self.module_names[id(module)] = name
                     logger.info(f"Loaded module: {name}")
                 except Exception as e:
                     logger.error(f"Failed to load module {name}: {e}")
     
+    @staticmethod
+    def _is_flax_module(module: Any) -> bool:
+        return flax_nn is not None and isinstance(module, flax_nn.Module)
+
+    def _get_module(self, name: str) -> Any:
+        for module in self.active_modules:
+            if self.module_names.get(id(module)) == name:
+                return module
+        raise KeyError(f"Module {name} is not active")
+
+    def load_module_weights(self, name: str, path: str) -> bool:
+        """Load trained weights for an active Flax sub-model.
+
+        The sub-model must implement ``ISubModel.load_model``; returns False if
+        loading fails. Without loaded weights a Flax sub-model is initialised
+        with random weights on the first forward pass.
+        """
+        module = self._get_module(name)
+        if not self._is_flax_module(module) or not hasattr(module, "load_model"):
+            raise TypeError(f"Module {name} does not support loading weights")
+        if not module.load_model(path):
+            return False
+        self.module_params[name] = module.loaded_params
+        return True
+
+    def _next_rng(self) -> Any:
+        self._rng, key = jax.random.split(self._rng)
+        return key
+
+    def _run_module(self, module: Any, inputs: jnp.ndarray, training: bool) -> Any:
+        """Call a sub-model: Flax modules through ``apply`` with their params."""
+        if not self._is_flax_module(module):
+            return module(inputs, training=training)
+
+        name = self.module_names.get(id(module), module.__class__.__name__)
+        params = self.module_params.get(name)
+        if params is None:
+            logger.warning(
+                "Module %s has no loaded weights; initialising random weights "
+                "(use load_module_weights to load trained ones)", name
+            )
+            params = module.init(self._next_rng(), inputs)
+            self.module_params[name] = params
+        rngs = {"dropout": self._next_rng()} if training else None
+        return module.apply(params, inputs, training=training, rngs=rngs)
+
+    @staticmethod
+    def _scalar_metrics(metrics: Dict[str, Any]) -> Dict[str, Any]:
+        """Turn 0-d arrays into floats so MetricsCollector records them."""
+        result = {}
+        for key, value in metrics.items():
+            if getattr(value, "ndim", None) == 0:
+                value = float(value)
+            result[key] = value
+        return result
+
     def __call__(
         self, 
         inputs: jnp.ndarray, 
@@ -197,11 +265,11 @@ class ModularCapibaraModel:
         # Module forward passes
         for i, module in enumerate(self.active_modules):
             try:
-                module_output = module(inputs, training=training)
+                module_output = self._run_module(module, inputs, training)
                 outputs[f"module_{i}"] = module_output
                 
                 if isinstance(module_output, dict) and "metrics" in module_output:
-                    self.metrics.update(module_output["metrics"])
+                    self.metrics.update(self._scalar_metrics(module_output["metrics"]))
             except Exception as e:
                 logger.error(f"Module {i} ({module.__class__.__name__}) failed: {e}")
 
