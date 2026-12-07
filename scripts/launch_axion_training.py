@@ -1,47 +1,8 @@
 #!/usr/bin/env python3
-"""Launch Capibara Slim training on Google Axion ARM64 (c4a-standard-32).
+"""Train the native CapibaraGPT-v3 hybrid backbone on ARM Axion.
 
-Optimised for:  32 vCPU · 128 GB RAM · Neoverse V2 · JAX CPU backend
-
-Presets (--preset):
-  smoke   ~4M   params, seq=256  — full loop in seconds, CI/sanity
-  small   ~34M  params, seq=512  — overnight smoke test
-  medium  ~114M params, seq=1024 — multi-day run (~29 h bf16)
-  full    ~202M params, seq=2048 — full 200M run (~4 d bf16)
-  large   ~474M params, seq=1024 — legal specialization (~10 d bf16)
-
-Measured throughput on c4a-standard-32 (bfloat16, single process):
-  small  → ~3 400 tok/s  →  5k steps ~6 h
-  medium → ~1 500 tok/s  → 10k steps ~29 h
-  large  →   ~350 tok/s  → 35k steps ~10 d
-
-Large model — 2-phase training plan:
-  Phase 1 (general):  35k steps on mixed corpus (gl+es+pt+c4+code)
-  Phase 2 (legal DAPT): 10k steps on legal corpus, lr=5e-5, --resume phase1/
-
-Usage:
-    # Smoke test — verify full loop in ~1 min
-    python scripts/launch_axion_training.py \\
-        --data-dir data/tokenized/ \\
-        --preset smoke --steps 200
-
-    # Medium model — bfloat16, ~29 h
-    python scripts/launch_axion_training.py \\
-        --data-dir data/tokenized/ \\
-        --preset medium --batch-size 16 --grad-accum 8 --dtype bf16 --steps 10000
-
-    # Large 474M — Phase 1, bfloat16, ~10 days
-    python scripts/launch_axion_training.py \\
-        --data-dir data/tokenized/ \\
-        --preset large --batch-size 8 --grad-accum 16 --dtype bf16 --steps 35000 \\
-        --output checkpoints/axion_large_phase1/
-
-    # Large 474M — Phase 2 (legal DAPT), resume from phase 1 soup
-    python scripts/launch_axion_training.py \\
-        --data-dir data/tokenized/legal/ \\
-        --preset large --batch-size 8 --grad-accum 16 --dtype bf16 --steps 10000 \\
-        --lr 5e-5 --output checkpoints/axion_large_legal/ \\
-        --resume checkpoints/axion_large_phase1/soup_uniform.pkl
+Legacy Slim parameter counts and throughput estimates do not apply.
+Checkpoint loading is weights-only, not exact training resumption.
 """
 from __future__ import annotations
 
@@ -216,22 +177,25 @@ async def run(args: argparse.Namespace) -> None:
         )
 
     # 3. Model
-    from models.slim_200m import Slim200M, ModelConfig, count_params
+    from models.lmtp_flax import SlimFlaxModel
+    from config.model_config import HybridModelConfig
 
-    model_cfg = ModelConfig(
+    model_cfg = HybridModelConfig(
         vocab_size=vocab_size,
         hidden_size=args.hidden_size,
         num_layers=args.num_layers,
         num_heads=args.num_heads,
-        max_seq_len=args.seq_len,
+        max_position_embeddings=args.seq_len,
         dropout_rate=0.0,
     )
-    model = Slim200M(model_cfg)
+    model = SlimFlaxModel.from_config(
+        model_cfg, dtype=jnp.bfloat16 if use_bf16 else jnp.float32
+    )
 
     rng = jax.random.PRNGKey(args.seed)
     dummy = jnp.ones((1, min(32, args.seq_len)), dtype=jnp.int32)
     params = jax.jit(model.init)(rng, dummy)
-    n_params = count_params(params)
+    n_params = sum(x.size for x in jax.tree_util.tree_leaves(params))
     logger.info("Model: vocab=%d d=%d L=%d H=%d | %.1fM params",
                 model_cfg.vocab_size, model_cfg.hidden_size,
                 model_cfg.num_layers, model_cfg.num_heads, n_params / 1e6)
@@ -284,11 +248,6 @@ async def run(args: argparse.Namespace) -> None:
 
     def _loss_fn(state, params, batch, use_pmap_axis: bool = False):
         fwd_params = params
-        if use_bf16:
-            fwd_params = jax.tree_util.tree_map(
-                lambda x: x.astype(jnp.bfloat16) if x.dtype == jnp.float32 else x,
-                params,
-            )
         apply = jax.checkpoint(state.apply_fn) if use_grad_ckpt else state.apply_fn
         logits = apply(fwd_params, batch["input_ids"])
         logits = logits.astype(jnp.float32)
@@ -352,10 +311,14 @@ async def run(args: argparse.Namespace) -> None:
         with open(resume_path, "rb") as f:
             ckpt = pickle.load(f)  # nosec B301 - trusted local checkpoint, not user input
         loaded_params = ckpt["params"]
+        expected = params
+        if (jax.tree_util.tree_structure(expected) != jax.tree_util.tree_structure(loaded_params)
+                or any(a.shape != b.shape for a, b in zip(jax.tree_util.tree_leaves(expected), jax.tree_util.tree_leaves(loaded_params)))):
+            raise ValueError("Checkpoint incompatible with native CapibaraGPT backbone")
         if use_pmap:
             # state is already replicated — replace params on each device
             state = jax.device_put_replicated(
-                state.replace(params=loaded_params), jax.devices()
+                jax.tree_util.tree_map(lambda x: x[0], state).replace(params=loaded_params), jax.devices()
             )
         else:
             state = state.replace(params=loaded_params)
