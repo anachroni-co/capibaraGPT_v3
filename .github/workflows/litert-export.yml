@@ -1,0 +1,31 @@
+name: LiteRT recurrent export
+on:
+  pull_request:
+    paths:
+      - 'models/litert_ssm.py'
+      - 'models/cpu_scan.py'
+      - 'tests/unit/test_litert_ssm.py'
+      - '.github/workflows/litert-export.yml'
+  push:
+    branches: [fix/canonical-core-stabilization]
+    paths:
+      - 'models/litert_ssm.py'
+      - 'tests/unit/test_litert_ssm.py'
+      - '.github/workflows/litert-export.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  conversion:
+    runs-on: ubuntu-latest
+    env:
+      TF_NUM_INTEROP_THREADS: '1'
+      TF_NUM_INTRAOP_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install tensorflow-cpu==2.18.0 pytest
+      - run: python -c "import tensorflow as tf; print(tf.__version__)"
+      - run: python -m pytest tests/unit/test_litert_ssm.py -v
