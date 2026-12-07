@@ -4,6 +4,8 @@ on:
     paths:
       - 'models/weight_quantization.py'
       - 'models/quantized_checkpoint.py'
+      - 'models/quantization_sensitivity.py'
+      - 'tests/unit/test_quantization_sensitivity.py'
       - 'tests/unit/test_quantized_checkpoint.py'
       - 'tests/unit/test_weight_quantization.py'
       - '.github/workflows/weight-quantization.yml'
@@ -12,6 +14,8 @@ on:
     paths:
       - 'models/weight_quantization.py'
       - 'models/quantized_checkpoint.py'
+      - 'models/quantization_sensitivity.py'
+      - 'tests/unit/test_quantization_sensitivity.py'
       - 'tests/unit/test_quantized_checkpoint.py'
       - 'tests/unit/test_weight_quantization.py'
       - '.github/workflows/weight-quantization.yml'
@@ -26,4 +30,4 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install numpy pytest
-      - run: python -m pytest tests/unit/test_weight_quantization.py tests/unit/test_quantized_checkpoint.py -v
+      - run: python -m pytest tests/unit/test_weight_quantization.py tests/unit/test_quantized_checkpoint.py tests/unit/test_quantization_sensitivity.py -v
