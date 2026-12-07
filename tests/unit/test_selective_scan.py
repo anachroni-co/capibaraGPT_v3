@@ -213,3 +213,44 @@ def test_invalid_grouped_heads():
     model = FlaxSlimAttention(16,4,8,num_kv_heads=3)
     with pytest.raises(ValueError):
         model.init(jax.random.PRNGKey(0),jnp.ones((1,2,16)))
+
+
+@pytest.mark.parametrize("sliding", [False,True])
+def test_latent_cache(sliding):
+    from models.lmtp_flax import FlaxLatentAttention
+    from models.hybrid_cache import init_cache, make_decode, cache_bytes
+    from models.lmtp_flax import SlimFlaxModel
+    model = SlimFlaxModel(hidden_size=16,num_layers=2,num_heads=4,
+                         mla_rank=6,intermediate_size=32,vocab_size=32,
+                         max_seq_len=8,ssm_layers=(0,),mamba_d_state=4)
+    ids = jnp.array([[1,2,3,4,5,6]])
+    params = model.init(jax.random.PRNGKey(1),ids)
+    identity = dict(session_id="mla",model_revision="test")
+    capacity = 3 if sliding else 6
+    cache = init_cache(model,1,capacity,sliding=sliding,**identity)
+    assert cache.layers[1][0].shape == (1,1,capacity,6)
+    assert cache.layers[1][1].shape == (1,1,capacity,4)
+    assert sum(x.size*x.dtype.itemsize for x in jax.tree_util.tree_leaves(cache.layers)) == cache_bytes(model,1,capacity,sliding=sliding)
+    decode = make_decode(model)
+    outputs = []
+    for i in range(6):
+        y,cache = decode(params,ids[:,i:i+1],cache,**identity)
+        assert jnp.all(jnp.isfinite(y))
+        outputs.append(y)
+    if not sliding:
+        assert jnp.allclose(model.apply(params,ids),jnp.concatenate(outputs,axis=1),atol=2e-5,rtol=2e-5)
+
+
+def test_latent_ring_local_parity():
+    from models.lmtp_flax import FlaxLatentAttention
+    model = FlaxLatentAttention(16,4,8,6)
+    x = jax.random.normal(jax.random.PRNGKey(3),(1,7,16))
+    params = model.init(jax.random.PRNGKey(4),x)
+    p = jnp.arange(7)
+    expected = model.apply(params,x,mask=((p[:,None]-p[None,:])>=3)[None,None])
+    cache = (jnp.zeros((1,1,3,6)),jnp.zeros((1,1,3,4)),jnp.array(0,jnp.int32),jnp.array(True))
+    ys = []
+    for i in range(7):
+        y,cache = model.apply(params,x[:,i:i+1],cache=cache,return_cache=True)
+        ys.append(y)
+    assert jnp.allclose(expected,jnp.concatenate(ys,axis=1),atol=2e-5,rtol=2e-5)
