@@ -542,22 +542,20 @@ if _AVAILABLE:
                 step_tokens  (B, tokens_per_step)  — greedy token candidates
                 h_curr       (B, 1, H)             — hidden state at last pos
             """
-            _, hidden = self.backbone(token_ids, deterministic=True, return_hidden=True)
-            h_curr = hidden[:, -1:, :]     # (B, 1, H)
-            # Heads use the last hidden state position
-            lmtp_logits = self.heads(h_prev, h_curr)   # list of (B, 1, V)
-
-            tps = self.heads.tokens_per_step()
-            # Interleave head predictions with leap_k-1 gaps (greedy repeat-fill)
-            tokens: List[jnp.ndarray] = []
-            for i, logits in enumerate(lmtp_logits):
-                tok = logits[:, 0, :].argmax(-1, keepdims=True)  # (B, 1)
+            # Reference greedy decoding: auxiliary heads are not yet a verified
+            # speculative decoder. Never fabricate missing intermediate tokens.
+            tps = self.cfg.tokens_per_step()
+            if token_ids.shape[1] + tps - 1 > self.backbone.max_seq_len:
+                raise ValueError("Decode step exceeds context capacity")
+            context = token_ids
+            tokens = []
+            for _ in range(tps):
+                logits, hidden = self.backbone(context, deterministic=True, return_hidden=True)
+                tok = logits[:, -1, :].argmax(-1, keepdims=True)
                 tokens.append(tok)
-                if i < self.cfg.n_head - 1:
-                    for _ in range(self.cfg.leap_k - 1):
-                        tokens.append(tok)
-            step_tokens = jnp.concatenate(tokens[:tps], axis=1)  # (B, tps)
-            return step_tokens, h_curr
+                context = jnp.concatenate([context, tok], axis=1)
+            return jnp.concatenate(tokens, axis=1), hidden[:, -1:, :]
+
 
 
 else:
