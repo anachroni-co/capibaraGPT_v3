@@ -272,7 +272,7 @@ if _AVAILABLE:
             x_pad = jnp.pad(x_part, ((0, 0), (self.d_conv - 1, 0), (0, 0)))
             x_conv = lax.conv_general_dilated(
                 x_pad.transpose(0, 2, 1),          # (B, d_inner, L+pad)
-                conv_w.transpose(2, 1, 0),          # (d_inner, 1, d_conv) — O=d_inner, I=1
+                conv_w.astype(x_pad.dtype).transpose(2, 1, 0),          # (d_inner, 1, d_conv) — O=d_inner, I=1
                 window_strides=(1,),
                 padding="VALID",
                 feature_group_count=d_inner,
@@ -302,18 +302,18 @@ if _AVAILABLE:
 
             # ZOH discretisation
             # dA: (B, L, d_inner, d_state)
-            dA = jnp.exp(jnp.einsum("bld,dn->bldn", dt, A))
+            dA = jnp.exp(jnp.einsum("bld,dn->bldn", dt.astype(jnp.float32), A))
             # dB: (B, L, d_inner, d_state)
-            dB = jnp.einsum("bld,bln->bldn", dt, B_mat)
+            dB = jnp.einsum("bld,bln->bldn", dt.astype(jnp.float32), B_mat.astype(jnp.float32))
 
             # Sequential scan via lax.scan (replaces Python for-loop)
             def scan_fn(h, t_inputs):
                 dA_t, dB_t, x_t, C_t = t_inputs   # shapes: (B,d,N), (B,d,N), (B,d), (B,N)
                 h = dA_t * h + dB_t * x_t[..., None]
-                y = jnp.einsum("bdn,bn->bd", h, C_t)
+                y = jnp.einsum("bdn,bn->bd", h, C_t.astype(jnp.float32))
                 return h, y
 
-            init_h = jnp.zeros((B, d_inner, self.d_state), dtype=self.dtype)
+            init_h = jnp.zeros((B, d_inner, self.d_state), dtype=jnp.float32)
             # Transpose time to front for scan: (L, B, ...)
             _, ys = lax.scan(
                 scan_fn,
