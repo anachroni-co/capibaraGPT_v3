@@ -240,10 +240,9 @@ if _AVAILABLE:
     # ---- Mamba Block (lax.scan SSM) ----------------------------------------
 
     class FlaxMambaBlock(nn.Module):
-        """Selective SSM via lax.scan — O(L) memory, fully JIT-able.
+        """Selective SSM with FP32 recurrence and configurable scan.
 
-        Uses zero-order-hold discretisation (same as architecture.py MambaBlock)
-        but replaces the Python for-loop with jax.lax.scan for XLA compilation.
+        Preserves exponential A and approximate dt*B discretization.
         """
         hidden_size: int
         d_state: int = 16
@@ -251,6 +250,9 @@ if _AVAILABLE:
         expand: int = 2
         rms_norm_eps: float = 1e-5
         dtype: jnp.dtype = jnp.float32
+
+        scan_mode: str = 'sequential'
+        scan_chunk_size: int = 64
 
         @nn.compact
         def __call__(self, x, mask=None, deterministic: bool = True):
@@ -304,33 +306,9 @@ if _AVAILABLE:
             A = -jnp.exp(A_log.astype(jnp.float32))  # (d_inner, d_state)
             D_param = self.param("D", nn.initializers.ones, (d_inner,))
 
-            # ZOH discretisation
-            # dA: (B, L, d_inner, d_state)
-            dA = jnp.exp(jnp.einsum("bld,dn->bldn", dt.astype(jnp.float32), A))
-            # dB: (B, L, d_inner, d_state)
-            dB = jnp.einsum("bld,bln->bldn", dt.astype(jnp.float32), B_mat.astype(jnp.float32))
-
-            # Sequential scan via lax.scan (replaces Python for-loop)
-            def scan_fn(h, t_inputs):
-                dA_t, dB_t, x_t, C_t, valid_t = t_inputs   # shapes: (B,d,N), (B,d,N), (B,d), (B,N)
-                h = jnp.where(valid_t[:, None, None], dA_t * h + dB_t * x_t[..., None], h)
-                y = jnp.einsum("bdn,bn->bd", h, C_t.astype(jnp.float32))
-                return h, y
-
-            init_h = jnp.zeros((B, d_inner, self.d_state), dtype=jnp.float32)
-            # Transpose time to front for scan: (L, B, ...)
-            _, ys = lax.scan(
-                scan_fn,
-                init_h,
-                (
-                    dA.transpose(1, 0, 2, 3),           # (L, B, d_inner, d_state)
-                    dB.transpose(1, 0, 2, 3),
-                    x_conv.transpose(1, 0, 2),           # (L, B, d_inner)
-                    C_mat.transpose(1, 0, 2),
-                    valid.T,            # (L, B, d_state)
-                ),
-            )
-            y = ys.transpose(1, 0, 2)                   # (B, L, d_inner)
+            from models.selective_scan import selective_scan
+            y, _ = selective_scan(dt, A, B_mat, C_mat, x_conv, valid,
+                                  mode=self.scan_mode, chunk_size=self.scan_chunk_size)
             y = y + x_conv * D_param
             y = y * jax.nn.silu(z)
 
@@ -357,6 +335,9 @@ if _AVAILABLE:
         tie_embeddings: bool = True
         dtype: jnp.dtype = jnp.float32
 
+        scan_mode: str = 'sequential'
+        scan_chunk_size: int = 64
+
         @classmethod
         def from_config(cls, cfg, dtype=None):
             kw = dict(
@@ -373,6 +354,8 @@ if _AVAILABLE:
                 mamba_d_state=getattr(cfg, 'mamba_d_state', getattr(cfg, 'ssm_state_size', 16)),
                 mamba_d_conv=getattr(cfg, 'mamba_d_conv', getattr(cfg, 'ssm_conv_kernel_size', 4)),
                 mamba_expand=getattr(cfg, 'mamba_expand', 2),
+                scan_mode=getattr(cfg, "scan_mode", "sequential"),
+                scan_chunk_size=getattr(cfg, "scan_chunk_size", 64),
                 tie_embeddings=getattr(cfg, 'tie_embeddings', False),
             )
             if dtype is not None:
@@ -421,6 +404,8 @@ if _AVAILABLE:
                         expand=self.mamba_expand,
                         rms_norm_eps=self.rms_norm_eps,
                         dtype=self.dtype,
+                        scan_mode=self.scan_mode,
+                        scan_chunk_size=self.scan_chunk_size,
                         name=f"mamba_{i}",
                     )(x, mask=valid, deterministic=deterministic)
                 else:
