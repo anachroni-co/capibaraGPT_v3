@@ -51,6 +51,8 @@ def test_module_imports(module_name):
         "sub_models.experimental.snns_LiCell",
         # 'fieldield' and 'unfreezeze' typos
         "sub_models.semiotic.semiotic_interaction",
+        # imported AdvancedMemoryCacheModule and used TpuOptimizedCache (neither exists)
+        "sub_models.experimental.dual_process",
     ],
 )
 def test_jax_modules_import_when_jax_is_available(module_name):

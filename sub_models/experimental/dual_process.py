@@ -1,23 +1,13 @@
 """Módulo de Pensamiento Dual Procesado - Versión Altamente Optimizada"""
 
-import os
-import sys
-from pathlib import Path
 from typing import Dict, Any, Tuple, Optional
-# Obtiene la path del directory current (scripts) -> /.../scripts
-script_dir = os.path.dirname(os.path.abspath(__file__))
-# Sube un level for obtain la raíz del proyecto -> /.../CapibaraGPT v3
-project_root = os.path.dirname(script_dir)
-# Añade la raíz del proyecto a sys.path
-if project_root not in sys.path:
-    pass  # Using proper imports instead of sys.path manipulation
 
 import jax
 from jax import numpy as jnp #type: ignore
 from flax import linen as nn #type: ignore
 from flax.struct import dataclass #type: ignore
 from interfaces.isub_models import ISubModel #type: ignore
-from capibara.utils import AdvancedMemoryCacheModule
+from utils.namespaced_cache import NamespacedMemoryCache
 from capibara.layers.smb_layer import SMBLayer
 
 @dataclass
@@ -26,7 +16,7 @@ class System2State:
     representation: jnp.ndarray
     steps_taken: jnp.ndarray
 
-cache = TpuOptimizedCache(max_size=10000)
+cache = NamespacedMemoryCache(max_size=10000)
 
 class DualProcessThinkingFinal(nn.Module, ISubModel):
     """Versión optimizada end with:
