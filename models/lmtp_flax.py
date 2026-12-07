@@ -26,9 +26,9 @@ Architecture recap
 Usage
 -----
     from models.lmtp_flax import LMTPConfig, LMTPWrapper, create_lmtp_model
-    from models.architecture import SlimConfig
 
-    cfg = LMTPConfig(backbone=SlimConfig.preset("1.5b"), n_head=4, leap_k=2)
+    from config.model_config import HybridModelConfig
+    cfg = LMTPConfig(backbone=HybridModelConfig(), n_head=4, leap_k=2)
     model = LMTPWrapper(cfg)
 
     # Initialise params
@@ -92,7 +92,7 @@ class LMTPConfig:
     """Combined config for backbone + L-MTP heads.
 
     Attributes:
-        backbone:       SlimConfig for the transformer/mamba backbone.
+        backbone:       Native HybridModelConfig for the transformer/mamba backbone.
         n_head:         Number of L-MTP prediction heads (≥ 1).
         leap_k:         Stride between consecutive head predictions.
                         tokens_per_step = leap_k × (n_head − 1) + 1.
@@ -100,7 +100,7 @@ class LMTPConfig:
         dtype:          Compute dtype (jnp.float32 / jnp.bfloat16).
     """
     # Import here to avoid circular at module level
-    backbone: object = None          # SlimConfig; set in create_lmtp_model
+    backbone: object = None          # Native or legacy compatible config
     n_head: int = 4
     leap_k: int = 2
     warmup_frac: float = 0.25
@@ -335,7 +335,7 @@ if _AVAILABLE:
     # ---- SlimFlaxModel (backbone) ------------------------------------------
 
     class SlimFlaxModel(nn.Module):
-        """Capibara Slim backbone — hybrid Transformer + Mamba in Flax."""
+        """CapibaraGPT-v3 backbone — hybrid Transformer + Mamba in Flax."""
         hidden_size: int
         num_layers: int
         num_heads: int
@@ -345,6 +345,7 @@ if _AVAILABLE:
         rms_norm_eps: float = 1e-5
         dropout: float = 0.0
         mamba_every_n: int = 0
+        ssm_layers: Optional[Tuple[int, ...]] = None
         mamba_d_state: int = 16
         mamba_d_conv: int = 4
         mamba_expand: int = 2
@@ -352,26 +353,31 @@ if _AVAILABLE:
         dtype: jnp.dtype = jnp.float32
 
         @classmethod
-        def from_slim_config(cls, cfg, dtype=None):
-            from models.architecture import SlimConfig  # noqa
+        def from_config(cls, cfg, dtype=None):
             kw = dict(
                 hidden_size=cfg.hidden_size,
                 num_layers=cfg.num_layers,
                 num_heads=cfg.num_heads,
-                intermediate_size=cfg.intermediate_size,
+                intermediate_size=getattr(cfg, 'intermediate_size', 4 * cfg.hidden_size),
                 vocab_size=cfg.vocab_size,
-                max_seq_len=cfg.max_seq_len,
-                rms_norm_eps=cfg.rms_norm_eps,
-                dropout=cfg.dropout,
-                mamba_every_n=cfg.mamba_every_n,
-                mamba_d_state=cfg.mamba_d_state,
-                mamba_d_conv=cfg.mamba_d_conv,
-                mamba_expand=cfg.mamba_expand,
-                tie_embeddings=cfg.tie_embeddings,
+                max_seq_len=getattr(cfg, 'max_seq_len', getattr(cfg, 'max_position_embeddings', 2048)),
+                rms_norm_eps=getattr(cfg, 'rms_norm_eps', getattr(cfg, 'layer_norm_epsilon', 1e-5)),
+                dropout=getattr(cfg, 'dropout', getattr(cfg, 'dropout_rate', 0.0)),
+                mamba_every_n=getattr(cfg, 'mamba_every_n', 0),
+                ssm_layers=tuple(cfg.ssm_layers) if getattr(cfg, 'ssm_layers', None) is not None else None,
+                mamba_d_state=getattr(cfg, 'mamba_d_state', getattr(cfg, 'ssm_state_size', 16)),
+                mamba_d_conv=getattr(cfg, 'mamba_d_conv', getattr(cfg, 'ssm_conv_kernel_size', 4)),
+                mamba_expand=getattr(cfg, 'mamba_expand', 2),
+                tie_embeddings=getattr(cfg, 'tie_embeddings', False),
             )
             if dtype is not None:
                 kw["dtype"] = dtype
             return cls(**kw)
+
+        @classmethod
+        def from_slim_config(cls, cfg, dtype=None):
+            """Legacy API alias; no external dependency."""
+            return cls.from_config(cfg, dtype=dtype)
 
         @nn.compact
         def __call__(
@@ -397,7 +403,8 @@ if _AVAILABLE:
             )(input_ids)
 
             for i in range(self.num_layers):
-                use_mamba = self.mamba_every_n > 0 and (i % self.mamba_every_n == 1)
+                use_mamba = (i in self.ssm_layers if self.ssm_layers is not None else
+                             self.mamba_every_n > 0 and i % self.mamba_every_n == 1 % self.mamba_every_n)
                 if use_mamba:
                     x = FlaxMambaBlock(
                         self.hidden_size,
@@ -485,10 +492,9 @@ if _AVAILABLE:
 
         def setup(self):
             _require("LMTPWrapper")
-            from models.architecture import SlimConfig  # noqa
             sc = self.cfg.backbone
             dtype = (jnp.bfloat16 if self.cfg.dtype == "bfloat16" else jnp.float32)
-            self.backbone = SlimFlaxModel.from_slim_config(sc, dtype=dtype)
+            self.backbone = SlimFlaxModel.from_config(sc, dtype=dtype)
             self.heads = LMTPHeads(
                 hidden_size=sc.hidden_size,
                 vocab_size=sc.vocab_size,
@@ -576,15 +582,16 @@ else:
 # ---------------------------------------------------------------------------
 
 def create_lmtp_model(
-    backbone_preset: str = "1.5b",
+    backbone_preset: str = "medium",
     n_head: int = 4,
     leap_k: int = 2,
     dtype: str = "bfloat16",
+    *, backbone_config=None,
 ) -> "LMTPWrapper":
-    """Create an LMTPWrapper from a SlimConfig preset.
+    """Create an LMTPWrapper from native configuration.
 
     Args:
-        backbone_preset:  "1.5b" | "3b" | "7b"
+        backbone_preset:  "small" | "medium" | "large"
         n_head:           Number of L-MTP prediction heads.
         leap_k:           Leap stride; tokens_per_step = leap_k*(n_head-1)+1.
         dtype:            "float32" | "bfloat16" (bfloat16 recommended for TPU).
@@ -593,9 +600,14 @@ def create_lmtp_model(
         LMTPWrapper (Flax Module — call .init() to obtain parameters).
     """
     _require("create_lmtp_model")
-    from models.architecture import SlimConfig
+    from config.model_config import HybridModelConfig, get_preset_config
+    if backbone_config is None:
+        if backbone_preset not in {"small", "medium", "large"}:
+            raise ValueError("Use a native small/medium/large preset or explicit backbone_config; legacy size presets are unavailable")
+        base = get_preset_config(backbone_preset)
+        backbone_config = HybridModelConfig(**{k: v for k, v in vars(base).items()})
     cfg = LMTPConfig(
-        backbone=SlimConfig.preset(backbone_preset),
+        backbone=backbone_config,
         n_head=n_head,
         leap_k=leap_k,
         dtype=dtype,
