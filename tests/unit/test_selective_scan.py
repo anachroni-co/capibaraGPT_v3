@@ -141,3 +141,46 @@ def test_fixed_hybrid_cache(ssm_layers):
         decode(params,ids[:,:1],cache,**identity)
     with pytest.raises(ValueError,match="identity"):
         decode(params,ids[:,:1],cache,session_id="other",model_revision="revision")
+
+
+def test_ring_cache_against_local_attention():
+    from models.lmtp_flax import FlaxSlimAttention
+    model = FlaxSlimAttention(16,2,16)
+    x = jax.random.normal(jax.random.PRNGKey(11),(1,9,16))
+    window = 3
+    pos = jnp.arange(9)
+    mask = ((pos[:,None]-pos[None,:]) >= window)[None,None]
+    params = model.init(jax.random.PRNGKey(12),x)
+    expected = model.apply(params,x,mask=mask)
+    cache = (jnp.zeros((1,2,window,8)),jnp.zeros((1,2,window,8)),
+             jnp.array(0,jnp.int32),jnp.array(True))
+    outputs = []
+    for i in range(9):
+        y,cache = model.apply(params,x[:,i:i+1],cache=cache,return_cache=True)
+        outputs.append(y)
+    assert jnp.allclose(expected,jnp.concatenate(outputs,axis=1),atol=2e-5,rtol=2e-5)
+
+
+def test_cache_budget_and_ring_limits():
+    from models.lmtp_flax import SlimFlaxModel
+    from models.hybrid_cache import init_cache, make_decode, cache_bytes, capacity_for_budget
+    model = SlimFlaxModel(hidden_size=16,num_layers=2,num_heads=2,
+                         intermediate_size=32,vocab_size=32,max_seq_len=8,
+                         ssm_layers=(0,),mamba_d_state=4)
+    identity = dict(session_id="test",model_revision="revision")
+    budget = cache_bytes(model,1,3,sliding=True)
+    assert capacity_for_budget(model,1,budget) == 3
+    cache = init_cache(model,1,3,sliding=True,**identity)
+    assert sum(x.size*x.dtype.itemsize for x in jax.tree_util.tree_leaves(cache.layers)) == budget
+    with pytest.raises(ValueError):
+        capacity_for_budget(model,1,0)
+    ids = jnp.ones((1,1),jnp.int32)
+    params = model.init(jax.random.PRNGKey(0),ids)
+    decode = make_decode(model)
+    for _ in range(8):
+        y,cache = decode(params,ids,cache,**identity)
+        assert jnp.all(jnp.isfinite(y))
+        assert cache.layers[1][0].shape[2] == 3
+    assert cache.position == 8
+    with pytest.raises(ValueError,match="capacity"):
+        decode(params,ids,cache,**identity)
