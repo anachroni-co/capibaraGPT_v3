@@ -5,6 +5,8 @@ on:
       - 'models/lmtp_flax.py'
       - 'models/selective_scan.py'
       - 'models/scan_dispatch.py'
+      - 'models/pallas_scan.py'
+      - 'tests/unit/test_pallas_scan.py'
       - 'tests/unit/test_scan_dispatch.py'
       - 'models/hybrid_cache.py'
       - 'models/cache_quantization.py'
@@ -28,4 +30,4 @@ jobs:
           python-version: '3.11'
       - run: pip install 'jax[cpu]==0.4.38' 'flax==0.10.2' 'optax==0.2.4' pytest
       - run: python -c "import jax, flax, optax; print(jax.devices())"
-      - run: python -m pytest tests/unit/test_canonical_core_stabilization.py tests/unit/test_selective_scan.py tests/unit/test_cama_controller.py tests/unit/test_scan_dispatch.py -v
+      - run: python -m pytest tests/unit/test_canonical_core_stabilization.py tests/unit/test_selective_scan.py tests/unit/test_cama_controller.py tests/unit/test_scan_dispatch.py tests/unit/test_pallas_scan.py -v
