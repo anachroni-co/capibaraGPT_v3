@@ -42,6 +42,7 @@ class ModelConfig:
     # Initialize weights
     initializer_range: float = 0.02
     num_kv_heads: Optional[int] = None  # None preserves MHA
+    mla_rank: Optional[int] = None  # Experimental latent attention
 
 @dataclass
 class NeuroAdaptiveConfig(ModelConfig):
