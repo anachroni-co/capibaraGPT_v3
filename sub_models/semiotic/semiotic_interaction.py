@@ -7,7 +7,7 @@ import sys
 import time
 import logging
 import numpy as np
-from dataclasses import dataclass, fieldield
+from dataclasses import dataclass, field
 # Obtiene la path del directory current (scripts) -> /.../scripts
 script_dir = os.path.dirname(os.path.abspath(__file__))
 # Sube un level for obtain la raíz del proyecto -> /.../CapibaraGPT v3
@@ -20,7 +20,7 @@ import jax
 from flax import linen as nn
 from functools import partial
 from jax import numpy as jnp
-from flax.core import freeze, unfreezeze
+from flax.core import freeze, unfreeze
 
 # Imports with fallbacks for dependencias experimentales
 try:

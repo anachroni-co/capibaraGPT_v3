@@ -31,6 +31,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union, Callable, Tuple, Type
 import logging
 
+logger = logging.getLogger(__name__)
+
 # Importaciones locales with fallbacks seguros
 try:
     from .logging_utils import setup_logger, log_execution_time, create_structured_logger

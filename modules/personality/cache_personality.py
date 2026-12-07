@@ -6,10 +6,12 @@ and allows changing the implementation easily (memory, disk, distributed, etc).
 """
 
 from capibara.interfaces.icache import ICacheModule
-from capibara.utils.advance_cache import TpuOptimizedCache
+# Import from the top-level utils package (capibara.utils is an alias of it);
+# going through the alias would load a second copy of the class.
+from utils.namespaced_cache import NamespacedMemoryCache
 
 # Global instance of cache for all other personality modules
-cache_personality: ICacheModule = TpuOptimizedCache(max_size=10000)
+cache_personality: ICacheModule = NamespacedMemoryCache(max_size=10000)
 
 def clear_personality_cache():
     """Clears all the personality cache."""

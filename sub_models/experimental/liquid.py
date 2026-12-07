@@ -17,16 +17,8 @@ Example:
     >>> output = layer(x, training=True)
 """
 
+import logging
 import os
-
-# Esto añade la folder raíz del proyecto a la path de búsqueda de Python
-# Obtiene la path del directory current (scripts) -> /.../scripts
-script_dir = os.path.dirname(os.path.abspath(__file__))
-# Sube un level for obtain la raíz del proyecto -> /.../CapibaraGPT v3
-project_root = os.path.dirname(script_dir)
-# Añade la raíz del proyecto a sys.path
-if project_root not in sys.path:
-    pass  # Using proper imports instead of sys.path manipulation
 
 from typing import Dict, Any, Optional
 import jax
@@ -34,7 +26,7 @@ from flax import linen as nn  # type: ignore
 from pydantic import BaseModel, Field # type: ignore
 from jax import numpy as jnp  # type: ignore
 
-from capibara.interfaces.isub_models import ISubModel
+from capibara.interfaces.isub_models import IExperimentalModel, ISubModel
 
 logger = logging.getLogger(__name__)
 

@@ -15,7 +15,6 @@ per-file-ignores =
     # Standard-lib / optional-dep conditional imports
     agents/examples.py: F821
     agents/factories.py: F821
-    capibara/jax_ext/nn/advanced.py: F821
     capibara/jax_ext/nn/flax_decorators.py: F821
     capibara/jax_ext/tpu_v4/profiling.py: F821
     capibara/vq/quantum_submodel_fixed.py: F821
@@ -43,7 +42,6 @@ per-file-ignores =
     training/consensus/distributed_consensus_cache.py: F821,F822
     training/consensus/enhanced_hf_consensus_strategy.py: F821
     training/consensus/meta_consensus_comp_benchmark.py: F821
-    training/consensus/meta_consensus_comp_integration.py: F821
     training/consensus/meta_consensus_system.py: F821
     training/consensus/optimized_consensus_router.py: F821
     training/consensus/optimized_meta_consensus.py: F821

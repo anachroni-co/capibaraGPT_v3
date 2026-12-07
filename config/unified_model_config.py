@@ -12,8 +12,8 @@ import sys
 import logging
 from pathlib import Path
 import toml  # type: ignore
-from .config import TPUConfig
-from dataclasses import dataclass
+from training.optimizations.tpu_optimizations import TPUConfig
+from dataclasses import dataclass, field
 from .memory_config import MemoryOptimizationConfig
 from .convexity_config import ConvexityTrainingConfig, ConvexityControllerConfig
 from pydantic import BaseModel, Field, field_validator  # type: ignore
@@ -192,7 +192,7 @@ class ModularModelConfig:
     activation_function: str = "gelu"
 
     # Memory and optimization configuration
-    memory_config: MemoryOptimizationConfig = MemoryOptimizationConfig()
+    memory_config: MemoryOptimizationConfig = field(default_factory=MemoryOptimizationConfig)
 
     # Training configuration with convexity control
     convexity_training_config: Optional[ConvexityTrainingConfig] = None

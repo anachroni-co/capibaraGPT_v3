@@ -10,6 +10,8 @@ This module implements TPU v6-64 specific optimizations for the meta-consensus s
 - HuggingFace Pro features with 20x inference credits
 """
 
+from __future__ import annotations
+
 import logging
 import asyncio
 import hashlib
@@ -37,6 +39,14 @@ try:
 except ImportError:
     JAX_AVAILABLE = False
     jnp = None
+
+    # No-op stand-ins so the module (and its @jit-decorated methods) can be
+    # imported without JAX; the optimizer itself still requires JAX to run.
+    def jit(fun=None, **_kwargs):  # type: ignore[no-redef]
+        return fun if fun is not None else (lambda f: f)
+
+    def vmap(fun, *_args, **_kwargs):  # type: ignore[no-redef]
+        return fun
 
 # Import base components.
 #
