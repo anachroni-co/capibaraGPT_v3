@@ -255,7 +255,7 @@ if _AVAILABLE:
         scan_chunk_size: int = 64
 
         @nn.compact
-        def __call__(self, x, mask=None, deterministic: bool = True):
+        def __call__(self, x, mask=None, deterministic: bool = True, *, reset=None, initial_state=None, return_state=False):
             B, L, d = x.shape
             d_inner = self.expand * self.hidden_size
             residual = x
@@ -274,15 +274,18 @@ if _AVAILABLE:
                 (self.d_conv, 1, d_inner),
             )
             conv_b = self.param("conv_b", nn.initializers.zeros, (d_inner,))
-            # Pad left by (d_conv-1) for causality
-            x_pad = jnp.pad(x_part, ((0, 0), (self.d_conv - 1, 0), (0, 0)))
-            x_conv = lax.conv_general_dilated(
-                x_pad.transpose(0, 2, 1),          # (B, d_inner, L+pad)
-                conv_w.astype(x_pad.dtype).transpose(2, 1, 0),          # (d_inner, 1, d_conv) — O=d_inner, I=1
-                window_strides=(1,),
-                padding="VALID",
-                feature_group_count=d_inner,
-            ).transpose(0, 2, 1) + conv_b           # (B, L, d_inner)
+            reset = jnp.zeros_like(valid) if reset is None else reset.astype(bool)
+            history = (jnp.zeros((B, self.d_conv - 1, d_inner), dtype=x_part.dtype)
+                       if initial_state is None else initial_state[1].astype(x_part.dtype))
+            def conv_step(hist, values):
+                u, m, r = values
+                hist = jnp.where((m & r)[:, None, None], 0, hist)
+                window = jnp.concatenate([hist, u[:, None, :]], axis=1)
+                y = jnp.sum(window.astype(jnp.float32) * conv_w[:, 0, :], axis=1) + conv_b
+                hist = jnp.where(m[:, None, None], window[:, 1:, :], hist)
+                return hist, jnp.where(m[:, None], y, 0)
+            history, x_conv = lax.scan(conv_step, history, (x_part.swapaxes(0, 1), valid.T, reset.T))
+            x_conv = x_conv.swapaxes(0, 1)
             x_conv = jax.nn.silu(x_conv)
 
             # Input-dependent SSM params
@@ -307,13 +310,15 @@ if _AVAILABLE:
             D_param = self.param("D", nn.initializers.ones, (d_inner,))
 
             from models.selective_scan import selective_scan
-            y, _ = selective_scan(dt, A, B_mat, C_mat, x_conv, valid,
-                                  mode=self.scan_mode, chunk_size=self.scan_chunk_size)
+            y, final_state = selective_scan(dt, A, B_mat, C_mat, x_conv, valid,
+                                  mode=self.scan_mode, chunk_size=self.scan_chunk_size,
+                                  reset=reset, initial_state=None if initial_state is None else initial_state[0])
             y = y + x_conv * D_param
             y = y * jax.nn.silu(z)
 
             out = nn.Dense(self.hidden_size, use_bias=False, dtype=self.dtype)(y)
-            return jnp.where(valid[..., None], out + residual, 0)
+            out = jnp.where(valid[..., None], out + residual, 0)
+            return (out, (final_state, history)) if return_state else out
 
     # ---- SlimFlaxModel (backbone) ------------------------------------------
 
@@ -374,6 +379,7 @@ if _AVAILABLE:
             attention_mask=None,
             deterministic: bool = True,
             return_hidden: bool = False,
+            document_reset=None,
         ):
             B, L = input_ids.shape
 
@@ -390,6 +396,11 @@ if _AVAILABLE:
                 pad = (attention_mask[:, None, None, :] == 0)
                 mask = mask | pad
 
+            reset = jnp.zeros_like(valid) if document_reset is None else document_reset.astype(bool)
+            if reset.shape != valid.shape:
+                raise ValueError('document_reset must match input shape')
+            segments = jnp.cumsum(reset & valid, axis=1)
+            mask = mask | (segments[:, None, :, None] != segments[:, None, None, :])
             embed = nn.Embed(self.vocab_size, self.hidden_size, dtype=self.dtype, name='embed')
             x = jnp.where(valid[..., None], embed(input_ids), 0)
 
@@ -407,7 +418,7 @@ if _AVAILABLE:
                         scan_mode=self.scan_mode,
                         scan_chunk_size=self.scan_chunk_size,
                         name=f"mamba_{i}",
-                    )(x, mask=valid, deterministic=deterministic)
+                    )(x, mask=valid, deterministic=deterministic, reset=reset)
                 else:
                     x = FlaxTransformerBlock(
                         self.hidden_size,
