@@ -13,6 +13,7 @@ class HybridCache:
     session_id: str
     model_revision: str
     signature: tuple
+    sliding: bool = False
 
 
 def signature(model):
@@ -22,7 +23,7 @@ def signature(model):
             str(model.dtype))
 
 
-def init_cache(model, batch_size, capacity, *, session_id, model_revision):
+def init_cache(model, batch_size, capacity, *, session_id, model_revision, sliding=False):
     if not session_id or not model_revision:
         raise ValueError("Session and model revision required")
     if batch_size <= 0 or not 0 < capacity <= model.max_seq_len:
@@ -39,7 +40,9 @@ def init_cache(model, batch_size, capacity, *, session_id, model_revision):
             shape = (batch_size,model.num_heads,capacity,model.hidden_size//model.num_heads)
             layers.append((jnp.zeros(shape,model.dtype),jnp.zeros(shape,model.dtype),
                            jnp.array(0,jnp.int32)))
-    return HybridCache(tuple(layers),0,capacity,batch_size,session_id,model_revision,signature(model))
+    if sliding:
+        layers = [layer + (jnp.array(True),) if len(layer) == 3 else layer for layer in layers]
+    return HybridCache(tuple(layers),0,capacity,batch_size,session_id,model_revision,signature(model),sliding)
 
 
 def make_decode(model):
@@ -54,7 +57,10 @@ def make_decode(model):
             raise ValueError("Cache identity mismatch")
         if ids.ndim != 2 or ids.shape[0] != cache.batch_size or ids.shape[1] == 0:
             raise ValueError("Invalid input shape")
-        if cache.position < 0 or cache.position + ids.shape[1] > cache.capacity:
+        if cache.sliding and ids.shape[1] != 1:
+            raise ValueError('Sliding cache requires single-token steps')
+        limit = model.max_seq_len if cache.sliding else cache.capacity
+        if cache.position < 0 or cache.position + ids.shape[1] > limit:
             raise ValueError("Cache capacity exceeded")
         if len(cache.layers) != model.num_layers:
             raise ValueError("Invalid layer count")
@@ -71,7 +77,7 @@ def make_decode(model):
                     raise ValueError("Invalid SSM dtype")
             else:
                 shape = (cache.batch_size,model.num_heads,cache.capacity,model.hidden_size//model.num_heads)
-                if len(layer) != 3 or layer[0].shape != shape or layer[1].shape != shape or layer[2].shape != ():
+                if len(layer) != (4 if cache.sliding else 3) or layer[0].shape != shape or layer[1].shape != shape or layer[2].shape != ():
                     raise ValueError("Invalid KV state shape")
                 if layer[0].dtype != jnp.dtype(model.dtype) or layer[1].dtype != jnp.dtype(model.dtype):
                     raise ValueError("Invalid KV dtype")
@@ -80,3 +86,32 @@ def make_decode(model):
         logits, layers = run(variables,ids,cache.layers)
         return logits, replace(cache,layers=layers,position=cache.position+ids.shape[1])
     return decode
+
+
+def cache_bytes(model, batch_size, capacity, *, sliding=False):
+    """Logical array bytes only; excludes weights, activations and allocator."""
+    if batch_size <= 0 or not 0 < capacity <= model.max_seq_len:
+        raise ValueError("Invalid cache dimensions")
+    size = jnp.dtype(model.dtype).itemsize
+    total = 0
+    for i in range(model.num_layers):
+        ssm = (i in model.ssm_layers if model.ssm_layers is not None else
+               model.mamba_every_n > 0 and i % model.mamba_every_n == 1 % model.mamba_every_n)
+        if ssm:
+            d = model.hidden_size * model.mamba_expand
+            total += batch_size*d*(4*model.mamba_d_state+size*(model.mamba_d_conv-1))
+        else:
+            total += 2*batch_size*capacity*model.num_heads*(model.hidden_size//model.num_heads)*size+4+int(sliding)
+    return total
+
+
+def capacity_for_budget(model, batch_size, budget_bytes, *, sliding=True):
+    """Largest capacity within a logical cache-only budget."""
+    minimum = cache_bytes(model,batch_size,1,sliding=sliding)
+    if budget_bytes < minimum:
+        raise ValueError("Budget cannot fit minimum cache")
+    maximum = cache_bytes(model,batch_size,model.max_seq_len,sliding=sliding)
+    if maximum <= budget_bytes:
+        return model.max_seq_len
+    per_token = cache_bytes(model,batch_size,2,sliding=sliding)-minimum
+    return min(model.max_seq_len,1+(budget_bytes-minimum)//per_token)
