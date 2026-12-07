@@ -58,3 +58,36 @@ def test_legacy_size_preset_fails_explicitly():
     from models.lmtp_flax import create_lmtp_model
     with pytest.raises(ValueError):
         create_lmtp_model("1.5b")
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.bfloat16])
+def test_hybrid_causality_and_padding(dtype):
+    from models.lmtp_flax import SlimFlaxModel
+    model = SlimFlaxModel(hidden_size=16, num_layers=2, num_heads=2,
+                         intermediate_size=32, vocab_size=32, max_seq_len=8,
+                         ssm_layers=(0,), mamba_d_state=4, dtype=dtype)
+    ids = jnp.array([[1, 2, 3, 4, 5, 6]])
+    params = model.init(jax.random.PRNGKey(1), ids)
+    a = model.apply(params, ids)
+    b = model.apply(params, ids.at[:, 4:].set(7))
+    assert bool(jnp.allclose(a[:, :4], b[:, :4], atol=1e-5))
+    mask = jnp.array([[1, 0, 1, 1, 1, 1]])
+    c = model.apply(params, ids, attention_mask=mask)
+    d = model.apply(params, ids.at[:, 1].set(9), attention_mask=mask)
+    assert bool(jnp.allclose(c, d, atol=1e-5))
+    assert bool(jnp.all(jnp.isfinite(c)))
+    assert "lm_head" not in params["params"]
+
+
+def test_lmtp_target_length_and_masked_loss():
+    from training.lmtp_flax_trainer import compute_lmtp_loss
+    logits = jnp.zeros((1, 3, 8), dtype=jnp.bfloat16)
+    ids = jnp.ones((1, 7), dtype=jnp.int32)
+    mask = jnp.ones((1, 3))
+    loss, metrics = compute_lmtp_loss(logits, [logits, logits], ids, mask, 2)
+    assert len(metrics["per_head"]) == 2
+    assert bool(jnp.allclose(loss, 3 * jnp.log(8.0)))
+    with pytest.raises(ValueError):
+        compute_lmtp_loss(logits, [logits, logits], ids[:, :-1], mask, 2)
+    zero, _ = compute_lmtp_loss(logits, [logits], ids, jnp.zeros_like(mask), 2)
+    assert float(zero) == 0.0
