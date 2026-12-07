@@ -1,17 +1,23 @@
-"""Experimental Pallas forward. Native TPU compilation is not yet certified."""
+"""Shared experimental Pallas recurrence; native TPU/GPU lowering unverified."""
 import jax
 import jax.numpy as jnp
 from jax import lax
 from models.selective_scan import selective_scan
 
-def pallas_scan(dt,A,B,C,x,valid,*,initial_state=None,reset=None,interpret=False):
+def pallas_scan(dt,A,B,C,x,valid,*,initial_state=None,reset=None,interpret=False,target='tpu'):
     from jax.experimental import pallas as pl
     batch,length,dim = x.shape
     n = A.shape[-1]
     if length <= 0 or dim % 128 or n % 8:
         raise ValueError("Pallas prototype requires D multiple of 128, N multiple of 8")
-    if not interpret and jax.default_backend() != "tpu":
-        raise ValueError("Native Pallas prototype requires TPU")
+    if target not in ("tpu","gpu"):
+        raise ValueError("Unsupported Pallas target")
+    if not interpret and jax.default_backend() != target:
+        raise ValueError(f"Native Pallas prototype requires {target}")
+    compiler_params = None
+    if target == "gpu" and not interpret:
+        from jax.experimental.pallas import triton as plt
+        compiler_params = plt.TritonCompilerParams(num_warps=4)
     if dt.shape != x.shape or A.shape != (dim,n) or B.shape != (batch,length,n) or C.shape != B.shape or valid.shape != (batch,length):
         raise ValueError("Invalid scan shapes")
     h = jnp.zeros((batch,dim,n),jnp.float32) if initial_state is None else initial_state.astype(jnp.float32)
@@ -41,7 +47,7 @@ def pallas_scan(dt,A,B,C,x,valid,*,initial_state=None,reset=None,interpret=False
         return pl.pallas_call(kernel,
             out_shape=(jax.ShapeDtypeStruct(x.shape,jnp.float32),jax.ShapeDtypeStruct(h.shape,jnp.float32)),
             grid=(batch,dim//tile),in_specs=(seq,aa,bc,bc,seq,mask,mask,state),
-            out_specs=(seq,state),interpret=interpret)(dt,A,B,C,x,m.astype(jnp.int32),r.astype(jnp.int32),h)
+            out_specs=(seq,state),interpret=interpret,compiler_params=compiler_params)(dt,A,B,C,x,m.astype(jnp.int32),r.astype(jnp.int32),h)
     # Masks are explicit arguments to avoid capturing traced values in custom VJP.
     def reference(dt,A,B,C,x,h,m,r):
         return selective_scan(dt,A,B,C,x,m,initial_state=h,reset=r,mode="sequential")
