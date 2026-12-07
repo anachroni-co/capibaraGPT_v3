@@ -4,6 +4,8 @@ on:
     paths:
       - 'models/litert_ssm.py'
       - 'models/litert_mamba.py'
+      - 'models/litert_transformer.py'
+      - 'tests/unit/test_litert_transformer.py'
       - 'models/lmtp_flax.py'
       - 'tests/unit/test_litert_mamba.py'
       - 'models/cpu_scan.py'
@@ -14,6 +16,8 @@ on:
     paths:
       - 'models/litert_ssm.py'
       - 'models/litert_mamba.py'
+      - 'models/litert_transformer.py'
+      - 'tests/unit/test_litert_transformer.py'
       - 'models/lmtp_flax.py'
       - 'tests/unit/test_litert_mamba.py'
       - 'tests/unit/test_litert_ssm.py'
@@ -34,4 +38,4 @@ jobs:
           python-version: '3.11'
       - run: pip install tensorflow-cpu==2.18.0 'jax[cpu]==0.4.38' flax==0.10.2 optax==0.2.4 pytest
       - run: python -c "import tensorflow as tf; print(tf.__version__)"
-      - run: python -m pytest tests/unit/test_litert_ssm.py tests/unit/test_litert_mamba.py -v
+      - run: python -m pytest tests/unit/test_litert_ssm.py tests/unit/test_litert_mamba.py tests/unit/test_litert_transformer.py -v
