@@ -31,7 +31,7 @@ permissions:
   contents: read
 jobs:
   conversion:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       TF_NUM_INTEROP_THREADS: '1'
       TF_NUM_INTRAOP_THREADS: '1'
