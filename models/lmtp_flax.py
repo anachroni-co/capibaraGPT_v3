@@ -160,7 +160,7 @@ if _AVAILABLE:
         dtype: jnp.dtype = jnp.float32
 
         @nn.compact
-        def __call__(self, x, mask=None, deterministic: bool = True):
+        def __call__(self, x, mask=None, deterministic: bool = True, *, cache=None, return_cache=False):
             B, L, _ = x.shape
             H = self.num_heads
             D = self.hidden_size // H
@@ -178,13 +178,19 @@ if _AVAILABLE:
             v = v.reshape(B, L, H, D).transpose(0, 2, 1, 3)
 
             cos, sin = _make_rope_freqs(D, self.max_seq_len, self.dtype)
-            cos, sin = cos[:L], sin[:L]
+            offset = 0 if cache is None else cache[0].shape[2]
+            if offset + L > self.max_seq_len:
+                raise ValueError('KV cache capacity exceeded')
+            cos, sin = cos[offset:offset+L], sin[offset:offset+L]
             q, k = _apply_rope(q, k, cos, sin)
 
+            if cache is not None:
+                k = jnp.concatenate([cache[0], k], axis=2)
+                v = jnp.concatenate([cache[1], v], axis=2)
             scale = D ** -0.5
             attn = jnp.einsum("bhid,bhjd->bhij", q.astype(jnp.float32), k.astype(jnp.float32)) * scale
 
-            causal = jnp.triu(jnp.ones((L, L), dtype=bool), k=1)[None, None]
+            causal = (jnp.arange(offset + L)[None, :] > (offset + jnp.arange(L))[:, None])[None, None]
             mask = causal if mask is None else (causal | mask.astype(bool))
             attn = jax.nn.softmax(jnp.where(mask, jnp.finfo(jnp.float32).min, attn), axis=-1)
             attn = jnp.where(mask, 0.0, attn).astype(v.dtype)
@@ -194,7 +200,7 @@ if _AVAILABLE:
             out = jnp.einsum("bhij,bhjd->bhid", attn, v)
             out = out.transpose(0, 2, 1, 3).reshape(B, L, self.hidden_size)
             out = nn.Dense(self.hidden_size, use_bias=False, dtype=self.dtype)(out)
-            return out + residual
+            return (out + residual, (k, v)) if return_cache else out + residual
 
     # ---- SwiGLU MLP --------------------------------------------------------
 
@@ -226,16 +232,18 @@ if _AVAILABLE:
         dtype: jnp.dtype = jnp.float32
 
         @nn.compact
-        def __call__(self, x, mask=None, deterministic: bool = True):
+        def __call__(self, x, mask=None, deterministic: bool = True, *, cache=None, return_cache=False):
             x = FlaxSlimAttention(
                 self.hidden_size, self.num_heads, self.max_seq_len,
                 self.rms_norm_eps, self.dropout_rate, self.dtype,
-            )(x, mask=mask, deterministic=deterministic)
+            )(x, mask=mask, deterministic=deterministic, cache=cache, return_cache=return_cache)
+            if return_cache:
+                x, next_cache = x
             x = FlaxSlimMLP(
                 self.hidden_size, self.intermediate_size,
                 self.rms_norm_eps, self.dtype,
             )(x)
-            return x
+            return (x, next_cache) if return_cache else x
 
     # ---- Mamba Block (lax.scan SSM) ----------------------------------------
 
@@ -380,6 +388,8 @@ if _AVAILABLE:
             deterministic: bool = True,
             return_hidden: bool = False,
             document_reset=None,
+            cache=None,
+            return_cache=False,
         ):
             B, L = input_ids.shape
 
@@ -388,6 +398,14 @@ if _AVAILABLE:
             valid = jnp.ones((B, L), dtype=bool) if attention_mask is None else attention_mask.astype(bool)
             if valid.shape != (B, L):
                 raise ValueError('attention_mask must have shape (batch, sequence)')
+            streaming = cache is not None or return_cache
+            if streaming and (attention_mask is not None or document_reset is not None or not deterministic):
+                raise ValueError('Reference cache supports unpadded deterministic single-document inference only')
+            if cache is not None and not return_cache:
+                raise ValueError('Continuation requires return_cache=True')
+            if cache is not None and len(cache) != self.num_layers:
+                raise ValueError('Invalid cache layer count')
+            next_cache = []
             # Causal mask
             mask = jnp.triu(jnp.ones((L, L), dtype=bool), k=1)  # (L, L)
             mask = mask[None, None, :, :]                          # (1, 1, L, L)
@@ -418,7 +436,8 @@ if _AVAILABLE:
                         scan_mode=self.scan_mode,
                         scan_chunk_size=self.scan_chunk_size,
                         name=f"mamba_{i}",
-                    )(x, mask=valid, deterministic=deterministic, reset=reset)
+                    )(x, mask=valid, deterministic=deterministic, reset=reset,
+                      initial_state=None if cache is None else cache[i], return_state=streaming)
                 else:
                     x = FlaxTransformerBlock(
                         self.hidden_size,
@@ -429,7 +448,11 @@ if _AVAILABLE:
                         self.dropout,
                         self.dtype,
                         name=f"transformer_{i}",
-                    )(x, mask=mask, deterministic=deterministic)
+                    )(x, mask=None if streaming else mask, deterministic=deterministic,
+                      cache=None if cache is None else cache[i], return_cache=streaming)
+                if streaming:
+                    x, layer_cache = x
+                    next_cache.append(layer_cache)
 
             hidden = FlaxRMSNorm(
                 self.hidden_size, self.rms_norm_eps, self.dtype, name="norm"
@@ -440,9 +463,8 @@ if _AVAILABLE:
                 self.vocab_size, use_bias=False, dtype=self.dtype, name="lm_head"
             )(hidden)
 
-            if return_hidden:
-                return logits, hidden
-            return logits
+            result = (logits, hidden) if return_hidden else logits
+            return (result, tuple(next_cache)) if return_cache else result
 
     # ---- L-MTP Heads -------------------------------------------------------
 
