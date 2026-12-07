@@ -90,3 +90,27 @@ def test_hybrid_document_isolation():
     y = model.apply(params,ids,document_reset=reset)
     z = model.apply(params,ids.at[:,:3].set(9),document_reset=reset)
     assert jnp.allclose(y[:,3:],z[:,3:],atol=1e-5)
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.bfloat16])
+def test_hybrid_cache_parity(dtype):
+    from models.lmtp_flax import SlimFlaxModel
+    model = SlimFlaxModel(hidden_size=16,num_layers=2,num_heads=2,
+                         intermediate_size=32,vocab_size=32,max_seq_len=16,
+                         ssm_layers=(0,),mamba_d_state=4,dtype=dtype)
+    ids = jnp.array([[1,2,3,4,5,6]])
+    params = model.init(jax.random.PRNGKey(5),ids)
+    full = model.apply(params,ids)
+    a, cache = model.apply(params,ids[:,:3],return_cache=True)
+    b, cache2 = model.apply(params,ids[:,3:5],cache=cache,return_cache=True)
+    c, cache3 = model.apply(params,ids[:,5:],cache=cache2,return_cache=True)
+    tol = 0.02 if dtype == jnp.bfloat16 else 1e-5
+    assert jnp.allclose(full,jnp.concatenate([a,b,c],axis=1),atol=tol,rtol=tol)
+    assert cache3[0][0].shape == cache[0][0].shape
+    assert cache3[1][0].shape[2] == 6
+    # Independent sessions: branching from the same immutable prefix.
+    d, _ = model.apply(params,ids[:,3:5],cache=cache,return_cache=True)
+    assert jnp.allclose(b,d,atol=tol,rtol=tol)
+    assert cache[1][0].shape[2] == 3
+    with pytest.raises(ValueError):
+        model.apply(params,ids,attention_mask=jnp.ones_like(ids),return_cache=True)
