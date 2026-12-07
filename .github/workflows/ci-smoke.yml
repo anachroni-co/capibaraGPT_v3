@@ -5,14 +5,25 @@ on:
     paths:
       - '.github/workflows/ci-smoke.yml'
   workflow_dispatch:
-permissions: {}
+permissions:
+  contents: read
 jobs:
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Verify runner starts
-        run: |
-          echo "Runner started"
-          uname -a
-          python3 --version
+      - run: echo "Runner started"
+  checkout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: git rev-parse HEAD
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python --version
