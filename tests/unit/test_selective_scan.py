@@ -184,3 +184,32 @@ def test_cache_budget_and_ring_limits():
     assert cache.position == 8
     with pytest.raises(ValueError,match="capacity"):
         decode(params,ids,cache,**identity)
+
+
+@pytest.mark.parametrize("kv_heads", [1,2,4])
+def test_grouped_cache(kv_heads):
+    from models.lmtp_flax import SlimFlaxModel
+    from models.hybrid_cache import init_cache, make_decode, cache_bytes
+    model = SlimFlaxModel(hidden_size=16,num_layers=2,num_heads=4,
+                         num_kv_heads=kv_heads,intermediate_size=32,
+                         vocab_size=32,max_seq_len=8,ssm_layers=(0,),mamba_d_state=4)
+    ids = jnp.array([[1,2,3,4]])
+    params = model.init(jax.random.PRNGKey(21),ids)
+    full = model.apply(params,ids)
+    identity = dict(session_id="gqa",model_revision="test")
+    cache = init_cache(model,1,4,**identity)
+    assert cache.layers[1][0].shape == (1,kv_heads,4,4)
+    assert sum(x.size*x.dtype.itemsize for x in jax.tree_util.tree_leaves(cache.layers)) == cache_bytes(model,1,4)
+    decode = make_decode(model)
+    outputs = []
+    for i in range(4):
+        y,cache = decode(params,ids[:,i:i+1],cache,**identity)
+        outputs.append(y)
+    assert jnp.allclose(full,jnp.concatenate(outputs,axis=1),atol=2e-5,rtol=2e-5)
+
+
+def test_invalid_grouped_heads():
+    from models.lmtp_flax import FlaxSlimAttention
+    model = FlaxSlimAttention(16,4,8,num_kv_heads=3)
+    with pytest.raises(ValueError):
+        model.init(jax.random.PRNGKey(0),jnp.ones((1,2,16)))
