@@ -4,10 +4,11 @@ import jax.numpy as jnp
 from models.pallas_scan import pallas_scan
 from models.selective_scan import selective_scan
 
+@pytest.mark.parametrize("target",["tpu","gpu"])
 @pytest.mark.parametrize("interpret",[True,False])
-def test_pallas_forward(interpret):
-    if not interpret and jax.default_backend()!="tpu":
-        pytest.skip("Native TPU required")
+def test_pallas_forward(interpret,target):
+    if not interpret and jax.default_backend()!=target:
+        pytest.skip(f"Native {target} required")
     x = jax.random.normal(jax.random.PRNGKey(0),(1,5,128))
     dt = jnp.full_like(x,.1)
     A = -jnp.ones((128,8))
@@ -16,16 +17,17 @@ def test_pallas_forward(interpret):
     reset = jnp.array([[False,False,False,True,False]])
     h = jnp.ones((1,128,8))
     expected = selective_scan(dt,A,B,C,x,valid,initial_state=h,reset=reset)
-    actual = pallas_scan(dt,A,B,C,x,valid,initial_state=h,reset=reset,interpret=interpret)
+    actual = pallas_scan(dt,A,B,C,x,valid,initial_state=h,reset=reset,interpret=interpret,target=target)
     for a,b in zip(actual,expected):
         assert jnp.allclose(a,b,atol=2e-5,rtol=2e-5)
 
 
 @pytest.mark.parametrize("dtype",[jnp.float32,jnp.bfloat16])
+@pytest.mark.parametrize("target",["tpu","gpu"])
 @pytest.mark.parametrize("interpret",[True,False])
-def test_pallas_vjp(dtype,interpret):
-    if not interpret and jax.default_backend()!="tpu":
-        pytest.skip("Native TPU required")
+def test_pallas_vjp(dtype,interpret,target):
+    if not interpret and jax.default_backend()!=target:
+        pytest.skip(f"Native {target} required")
     x = jax.random.normal(jax.random.PRNGKey(9),(1,5,128)).astype(dtype)
     dt = jnp.full_like(x,.1)
     A = -jnp.ones((128,8),dtype)
@@ -38,7 +40,7 @@ def test_pallas_vjp(dtype,interpret):
         y,s = fn(dt,A,B,C,x,m,initial_state=h,reset=r)
         return jnp.mean(y*y)+.3*jnp.mean(s*s)
     def candidate(*args):
-        return loss(lambda *a,**kw:pallas_scan(*a,interpret=interpret,**kw),*args)
+        return loss(lambda *a,**kw:pallas_scan(*a,interpret=interpret,target=target,**kw),*args)
     def reference(*args):
         return loss(selective_scan,*args)
     args = (dt,A,B,C,x,h,valid,reset)
