@@ -1,0 +1,22 @@
+name: Canonical core numerical tests
+on:
+  pull_request:
+    paths:
+      - 'models/lmtp_flax.py'
+      - 'training/lmtp_flax_trainer.py'
+      - 'tests/unit/test_canonical_core_stabilization.py'
+      - '.github/workflows/canonical-core.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  numerical:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'jax[cpu]==0.4.38' 'flax==0.10.2' 'optax==0.2.4' pytest
+      - run: python -c "import jax, flax, optax; print(jax.devices())"
+      - run: python -m pytest tests/unit/test_canonical_core_stabilization.py -v
