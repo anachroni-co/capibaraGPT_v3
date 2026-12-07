@@ -143,40 +143,63 @@ class ModularCapibaraModel:
             logger.warning(f"MoE initialization failed: {e}")
         
     def _load_active_modules(self):
-        """Load active modules from configuration."""
-        # Available module classes
-        available_modules = {}
-        
+        """Load configured modules that satisfy the modular model's layer contract.
+
+        The current forward path passes one tensor to each module. Experimental
+        modules with a different input contract must not be registered as layers:
+        doing so would defer a predictable incompatibility until the first
+        forward pass.
+        """
+        factories = {}
+        unavailable = {}
+
         try:
             from capibara.sub_models.experimental.dual_process import DualProcessThinkingFinal
-            available_modules["dual_process"] = DualProcessThinkingFinal
-        except ImportError:
-            pass
-        
-        try:
-            from capibara.sub_models.experimental.adaptive_vq_submodel import AdaptiveVQSubModel
-            available_modules["adaptive"] = AdaptiveVQSubModel
-        except ImportError:
-            pass
-        
-        try:
-            from capibara.sub_models.semiotic.mnemosyne_semio_module import MnemosyneSemioModule
-            available_modules["semiotic"] = MnemosyneSemioModule
-        except ImportError:
-            pass
+        except Exception as exc:
+            unavailable["dual_process"] = str(exc)
+        else:
+            factories["dual_process"] = lambda: DualProcessThinkingFinal(
+                hidden_size=self.config.hidden_size
+            )
 
-        # Register and instantiate configured modules
+        # These components are useful elsewhere in the project, but are not
+        # callable tensor-to-tensor layers for this model's current forward path.
+        incompatible = {
+            "adaptive": (
+                "AdaptiveSubmodel expects a dict of modality tensors and has "
+                "additional configuration requirements; an adapter and dedicated "
+                "forward contract are needed before it can be enabled here."
+            ),
+            "semiotic": (
+                "MnemosyneSemioModule is an analysis component exposing "
+                "process_features/analyze, not a callable model layer."
+            ),
+        }
+
         for name in self.config.active_module_names:
-            if name in available_modules:
-                try:
-                    self.registry.register(name, available_modules[name])
-                    module = self.registry.create_module(name, hidden_size=self.config.hidden_size)
-                    self.active_modules.append(module)
-                    self.module_names[id(module)] = name
-                    logger.info(f"Loaded module: {name}")
-                except Exception as e:
-                    logger.error(f"Failed to load module {name}: {e}")
-    
+            if name in incompatible:
+                logger.warning(
+                    "Configured module '%s' was not loaded: %s",
+                    name,
+                    incompatible[name],
+                )
+                continue
+
+            factory = factories.get(name)
+            if factory is None:
+                reason = unavailable.get(name, "no compatible module factory is registered")
+                logger.warning("Configured module '%s' is unavailable: %s", name, reason)
+                continue
+
+            try:
+                self.registry.register_factory(name, factory)
+                module = self.registry.create_module(name)
+                self.active_modules.append(module)
+                self.module_names[id(module)] = name
+                logger.info("Loaded module: %s", name)
+            except Exception:
+                logger.exception("Failed to load module %s", name)
+
     @staticmethod
     def _is_flax_module(module: Any) -> bool:
         return flax_nn is not None and isinstance(module, flax_nn.Module)
