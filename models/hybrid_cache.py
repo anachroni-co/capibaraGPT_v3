@@ -23,9 +23,19 @@ def kv_heads(model):
     return k
 
 
+def attention_shapes(model,batch,capacity):
+    d = model.hidden_size//model.num_heads
+    if model.mla_rank is not None:
+        if model.mla_rank <= 0 or model.num_kv_heads is not None:
+            raise ValueError("MLA requires positive rank and no explicit KV grouping")
+        return (batch,1,capacity,model.mla_rank),(batch,1,capacity,d)
+    shape = (batch,kv_heads(model),capacity,d)
+    return shape,shape
+
+
 def signature(model):
     return (model.num_layers, model.hidden_size, model.num_heads,
-            kv_heads(model), model.max_seq_len, model.ssm_layers, model.mamba_every_n,
+            kv_heads(model), model.mla_rank, model.max_seq_len, model.ssm_layers, model.mamba_every_n,
             model.mamba_expand, model.mamba_d_state, model.mamba_d_conv,
             str(model.dtype))
 
@@ -44,8 +54,8 @@ def init_cache(model, batch_size, capacity, *, session_id, model_revision, slidi
             layers.append((jnp.zeros((batch_size,d,model.mamba_d_state),jnp.float32),
                            jnp.zeros((batch_size,model.mamba_d_conv-1,d),model.dtype)))
         else:
-            shape = (batch_size,kv_heads(model),capacity,model.hidden_size//model.num_heads)
-            layers.append((jnp.zeros(shape,model.dtype),jnp.zeros(shape,model.dtype),
+            a,b = attention_shapes(model,batch_size,capacity)
+            layers.append((jnp.zeros(a,model.dtype),jnp.zeros(b,model.dtype),
                            jnp.array(0,jnp.int32)))
     if sliding:
         layers = [layer + (jnp.array(True),) if len(layer) == 3 else layer for layer in layers]
@@ -83,8 +93,8 @@ def make_decode(model):
                 if layer[0].dtype != jnp.float32 or layer[1].dtype != jnp.dtype(model.dtype):
                     raise ValueError("Invalid SSM dtype")
             else:
-                shape = (cache.batch_size,kv_heads(model),cache.capacity,model.hidden_size//model.num_heads)
-                if len(layer) != (4 if cache.sliding else 3) or layer[0].shape != shape or layer[1].shape != shape or layer[2].shape != ():
+                a,b = attention_shapes(model,cache.batch_size,cache.capacity)
+                if len(layer) != (4 if cache.sliding else 3) or layer[0].shape != a or layer[1].shape != b or layer[2].shape != ():
                     raise ValueError("Invalid KV state shape")
                 if layer[0].dtype != jnp.dtype(model.dtype) or layer[1].dtype != jnp.dtype(model.dtype):
                     raise ValueError("Invalid KV dtype")
@@ -108,7 +118,9 @@ def cache_bytes(model, batch_size, capacity, *, sliding=False):
             d = model.hidden_size * model.mamba_expand
             total += batch_size*d*(4*model.mamba_d_state+size*(model.mamba_d_conv-1))
         else:
-            total += 2*batch_size*capacity*kv_heads(model)*(model.hidden_size//model.num_heads)*size+4+int(sliding)
+            a,b = attention_shapes(model,batch_size,capacity)
+            import math
+            total += (math.prod(a)+math.prod(b))*size+4+int(sliding)
     return total
 
 
