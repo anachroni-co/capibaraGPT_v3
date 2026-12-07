@@ -122,14 +122,15 @@ if _AVAILABLE:
                        mask: jnp.ndarray) -> jnp.ndarray:
         """Masked cross-entropy. logits (B,T,V), targets (B,T), mask (B,T)."""
         B, T, V = logits.shape
-        log_probs = jax.nn.log_softmax(logits, axis=-1)   # (B, T, V)
+        targets = jnp.where(mask.astype(bool), targets, 0)
+        log_probs = jax.nn.log_softmax(logits.astype(jnp.float32), axis=-1)   # (B, T, V)
         label_lp = log_probs[
             jnp.arange(B)[:, None],
             jnp.arange(T)[None, :],
             targets,
         ]                                                  # (B, T)
         n_valid = jnp.maximum(mask.sum(), 1.0)
-        return -(label_lp * mask).sum() / n_valid
+        return -jnp.where(mask.astype(bool), label_lp, 0).sum() / n_valid
 
     def compute_lmtp_loss(
         ntp_logits: jnp.ndarray,           # (B, T, V)
@@ -152,12 +153,9 @@ if _AVAILABLE:
         head_losses = []
         for i, logits in enumerate(lmtp_logits):
             offset = (i + 1) * leap_k
-            if offset >= token_ids_ext.shape[1] - T + 1:
-                continue
-            targets_i = jnp.clip(
-                token_ids_ext[:, offset: offset + T],
-                0, logits.shape[-1] - 1,
-            )
+            if offset + T > token_ids_ext.shape[1]:
+                raise ValueError('Extended token sequence too short for L-MTP targets')
+            targets_i = token_ids_ext[:, offset: offset + T]
             head_losses.append(_cross_entropy(logits, targets_i, mask))
 
         lmtp_loss = sum(head_losses) if head_losses else jnp.zeros(())
@@ -182,8 +180,8 @@ if _AVAILABLE:
         schedule = optax.warmup_cosine_decay_schedule(
             init_value=0.0,
             peak_value=cfg.learning_rate,
-            warmup_steps=cfg.warmup_lr_steps,
-            decay_steps=total_steps,
+            warmup_steps=min(cfg.warmup_lr_steps, max(0, total_steps - 1)),
+            decay_steps=max(1, total_steps),
             end_value=cfg.learning_rate * 0.1,
         )
         return optax.chain(
@@ -206,8 +204,8 @@ if _AVAILABLE:
 
             def loss_fn(params):
                 ntp_logits, lmtp_logits, _ = model.apply(
-                    params, ids_ext[:, :cfg.seq_len], deterministic=False,
-                    rngs={"dropout": jax.random.PRNGKey(0)},
+                    params, ids_ext[:, :cfg.seq_len], attention_mask=mask, deterministic=False,
+                    rngs={"dropout": jax.random.fold_in(jax.random.PRNGKey(cfg.seed), state.step)},
                 )
                 loss, metrics = compute_lmtp_loss(
                     ntp_logits, lmtp_logits, ids_ext, mask,
@@ -236,8 +234,8 @@ if _AVAILABLE:
 
             def loss_fn(params):
                 ntp_logits, lmtp_logits, _ = model.apply(
-                    params, ids_ext[:, :cfg.seq_len], deterministic=False,
-                    rngs={"dropout": jax.random.PRNGKey(0)},
+                    params, ids_ext[:, :cfg.seq_len], attention_mask=mask, deterministic=False,
+                    rngs={"dropout": jax.random.fold_in(jax.random.PRNGKey(cfg.seed), state.step)},
                 )
                 loss, metrics = compute_lmtp_loss(
                     ntp_logits, lmtp_logits, ids_ext, mask,
@@ -294,7 +292,12 @@ def train_lmtp(
     logger.info("Stage 1 — L-MTP head warm-up  (%d steps)", cfg.warmup_steps)
     logger.info("=" * 60)
 
-    opt1 = _make_optimizer(cfg, cfg.warmup_steps)
+    opt1 = optax.multi_transform(
+        {"train": _make_optimizer(cfg, cfg.warmup_steps), "freeze": optax.set_to_zero()},
+        lambda params: jax.tree_util.tree_map(
+            lambda train: "train" if train else "freeze", _heads_only_mask(params)
+        ),
+    )
     state = LMTPTrainState.create(
         apply_fn=model.apply,
         params=init_params,

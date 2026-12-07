@@ -26,9 +26,9 @@ Architecture recap
 Usage
 -----
     from models.lmtp_flax import LMTPConfig, LMTPWrapper, create_lmtp_model
-    from models.architecture import SlimConfig
 
-    cfg = LMTPConfig(backbone=SlimConfig.preset("1.5b"), n_head=4, leap_k=2)
+    from config.model_config import HybridModelConfig
+    cfg = LMTPConfig(backbone=HybridModelConfig(), n_head=4, leap_k=2)
     model = LMTPWrapper(cfg)
 
     # Initialise params
@@ -92,7 +92,7 @@ class LMTPConfig:
     """Combined config for backbone + L-MTP heads.
 
     Attributes:
-        backbone:       SlimConfig for the transformer/mamba backbone.
+        backbone:       Native HybridModelConfig for the transformer/mamba backbone.
         n_head:         Number of L-MTP prediction heads (≥ 1).
         leap_k:         Stride between consecutive head predictions.
                         tokens_per_step = leap_k × (n_head − 1) + 1.
@@ -100,7 +100,7 @@ class LMTPConfig:
         dtype:          Compute dtype (jnp.float32 / jnp.bfloat16).
     """
     # Import here to avoid circular at module level
-    backbone: object = None          # SlimConfig; set in create_lmtp_model
+    backbone: object = None          # Native or legacy compatible config
     n_head: int = 4
     leap_k: int = 2
     warmup_frac: float = 0.25
@@ -126,8 +126,9 @@ if _AVAILABLE:
         @nn.compact
         def __call__(self, x):
             scale = self.param("scale", nn.initializers.ones, (self.dim,))
-            rms = jnp.sqrt(jnp.mean(x ** 2, axis=-1, keepdims=True) + self.eps)
-            return scale * x / rms
+            xf = x.astype(jnp.float32)
+            rms = jnp.sqrt(jnp.mean(xf ** 2, axis=-1, keepdims=True) + self.eps)
+            return (scale * xf / rms).astype(self.dtype)
 
     # ---- Rotary Positional Embedding ----------------------------------------
 
@@ -181,11 +182,12 @@ if _AVAILABLE:
             q, k = _apply_rope(q, k, cos, sin)
 
             scale = D ** -0.5
-            attn = jnp.einsum("bhid,bhjd->bhij", q, k) * scale
+            attn = jnp.einsum("bhid,bhjd->bhij", q.astype(jnp.float32), k.astype(jnp.float32)) * scale
 
-            if mask is not None:
-                attn = jnp.where(mask, jnp.finfo(self.dtype).min, attn)
-            attn = jax.nn.softmax(attn, axis=-1)
+            causal = jnp.triu(jnp.ones((L, L), dtype=bool), k=1)[None, None]
+            mask = causal if mask is None else (causal | mask.astype(bool))
+            attn = jax.nn.softmax(jnp.where(mask, jnp.finfo(jnp.float32).min, attn), axis=-1)
+            attn = jnp.where(mask, 0.0, attn).astype(v.dtype)
             if self.dropout_rate > 0 and not deterministic:
                 attn = nn.Dropout(self.dropout_rate)(attn, deterministic=False)
 
@@ -238,10 +240,9 @@ if _AVAILABLE:
     # ---- Mamba Block (lax.scan SSM) ----------------------------------------
 
     class FlaxMambaBlock(nn.Module):
-        """Selective SSM via lax.scan — O(L) memory, fully JIT-able.
+        """Selective SSM with FP32 recurrence and configurable scan.
 
-        Uses zero-order-hold discretisation (same as architecture.py MambaBlock)
-        but replaces the Python for-loop with jax.lax.scan for XLA compilation.
+        Preserves exponential A and approximate dt*B discretization.
         """
         hidden_size: int
         d_state: int = 16
@@ -249,6 +250,9 @@ if _AVAILABLE:
         expand: int = 2
         rms_norm_eps: float = 1e-5
         dtype: jnp.dtype = jnp.float32
+
+        scan_mode: str = 'sequential'
+        scan_chunk_size: int = 64
 
         @nn.compact
         def __call__(self, x, mask=None, deterministic: bool = True):
@@ -260,6 +264,8 @@ if _AVAILABLE:
             # in_proj splits into x_part and z gate
             xz = nn.Dense(d_inner * 2, use_bias=False, dtype=self.dtype)(x)
             x_part, z = xz[..., :d_inner], xz[..., d_inner:]
+            valid = jnp.ones((B, L), dtype=bool) if mask is None else mask.astype(bool)
+            x_part = jnp.where(valid[..., None], x_part, 0)
 
             # Depthwise conv1d (causal)
             conv_w = self.param(
@@ -272,7 +278,7 @@ if _AVAILABLE:
             x_pad = jnp.pad(x_part, ((0, 0), (self.d_conv - 1, 0), (0, 0)))
             x_conv = lax.conv_general_dilated(
                 x_pad.transpose(0, 2, 1),          # (B, d_inner, L+pad)
-                conv_w.transpose(2, 1, 0),          # (d_inner, 1, d_conv) — O=d_inner, I=1
+                conv_w.astype(x_pad.dtype).transpose(2, 1, 0),          # (d_inner, 1, d_conv) — O=d_inner, I=1
                 window_strides=(1,),
                 padding="VALID",
                 feature_group_count=d_inner,
@@ -300,42 +306,19 @@ if _AVAILABLE:
             A = -jnp.exp(A_log.astype(jnp.float32))  # (d_inner, d_state)
             D_param = self.param("D", nn.initializers.ones, (d_inner,))
 
-            # ZOH discretisation
-            # dA: (B, L, d_inner, d_state)
-            dA = jnp.exp(jnp.einsum("bld,dn->bldn", dt, A))
-            # dB: (B, L, d_inner, d_state)
-            dB = jnp.einsum("bld,bln->bldn", dt, B_mat)
-
-            # Sequential scan via lax.scan (replaces Python for-loop)
-            def scan_fn(h, t_inputs):
-                dA_t, dB_t, x_t, C_t = t_inputs   # shapes: (B,d,N), (B,d,N), (B,d), (B,N)
-                h = dA_t * h + dB_t * x_t[..., None]
-                y = jnp.einsum("bdn,bn->bd", h, C_t)
-                return h, y
-
-            init_h = jnp.zeros((B, d_inner, self.d_state), dtype=self.dtype)
-            # Transpose time to front for scan: (L, B, ...)
-            _, ys = lax.scan(
-                scan_fn,
-                init_h,
-                (
-                    dA.transpose(1, 0, 2, 3),           # (L, B, d_inner, d_state)
-                    dB.transpose(1, 0, 2, 3),
-                    x_conv.transpose(1, 0, 2),           # (L, B, d_inner)
-                    C_mat.transpose(1, 0, 2),            # (L, B, d_state)
-                ),
-            )
-            y = ys.transpose(1, 0, 2)                   # (B, L, d_inner)
+            from models.selective_scan import selective_scan
+            y, _ = selective_scan(dt, A, B_mat, C_mat, x_conv, valid,
+                                  mode=self.scan_mode, chunk_size=self.scan_chunk_size)
             y = y + x_conv * D_param
             y = y * jax.nn.silu(z)
 
             out = nn.Dense(self.hidden_size, use_bias=False, dtype=self.dtype)(y)
-            return out + residual
+            return jnp.where(valid[..., None], out + residual, 0)
 
     # ---- SlimFlaxModel (backbone) ------------------------------------------
 
     class SlimFlaxModel(nn.Module):
-        """Capibara Slim backbone — hybrid Transformer + Mamba in Flax."""
+        """CapibaraGPT-v3 backbone — hybrid Transformer + Mamba in Flax."""
         hidden_size: int
         num_layers: int
         num_heads: int
@@ -345,33 +328,44 @@ if _AVAILABLE:
         rms_norm_eps: float = 1e-5
         dropout: float = 0.0
         mamba_every_n: int = 0
+        ssm_layers: Optional[Tuple[int, ...]] = None
         mamba_d_state: int = 16
         mamba_d_conv: int = 4
         mamba_expand: int = 2
         tie_embeddings: bool = True
         dtype: jnp.dtype = jnp.float32
 
+        scan_mode: str = 'sequential'
+        scan_chunk_size: int = 64
+
         @classmethod
-        def from_slim_config(cls, cfg, dtype=None):
-            from models.architecture import SlimConfig  # noqa
+        def from_config(cls, cfg, dtype=None):
             kw = dict(
                 hidden_size=cfg.hidden_size,
                 num_layers=cfg.num_layers,
                 num_heads=cfg.num_heads,
-                intermediate_size=cfg.intermediate_size,
+                intermediate_size=getattr(cfg, 'intermediate_size', 4 * cfg.hidden_size),
                 vocab_size=cfg.vocab_size,
-                max_seq_len=cfg.max_seq_len,
-                rms_norm_eps=cfg.rms_norm_eps,
-                dropout=cfg.dropout,
-                mamba_every_n=cfg.mamba_every_n,
-                mamba_d_state=cfg.mamba_d_state,
-                mamba_d_conv=cfg.mamba_d_conv,
-                mamba_expand=cfg.mamba_expand,
-                tie_embeddings=cfg.tie_embeddings,
+                max_seq_len=getattr(cfg, 'max_seq_len', getattr(cfg, 'max_position_embeddings', 2048)),
+                rms_norm_eps=getattr(cfg, 'rms_norm_eps', getattr(cfg, 'layer_norm_epsilon', 1e-5)),
+                dropout=getattr(cfg, 'dropout', getattr(cfg, 'dropout_rate', 0.0)),
+                mamba_every_n=getattr(cfg, 'mamba_every_n', 0),
+                ssm_layers=tuple(cfg.ssm_layers) if getattr(cfg, 'ssm_layers', None) is not None else None,
+                mamba_d_state=getattr(cfg, 'mamba_d_state', getattr(cfg, 'ssm_state_size', 16)),
+                mamba_d_conv=getattr(cfg, 'mamba_d_conv', getattr(cfg, 'ssm_conv_kernel_size', 4)),
+                mamba_expand=getattr(cfg, 'mamba_expand', 2),
+                scan_mode=getattr(cfg, "scan_mode", "sequential"),
+                scan_chunk_size=getattr(cfg, "scan_chunk_size", 64),
+                tie_embeddings=getattr(cfg, 'tie_embeddings', False),
             )
             if dtype is not None:
                 kw["dtype"] = dtype
             return cls(**kw)
+
+        @classmethod
+        def from_slim_config(cls, cfg, dtype=None):
+            """Legacy API alias; no external dependency."""
+            return cls.from_config(cfg, dtype=dtype)
 
         @nn.compact
         def __call__(
@@ -383,6 +377,11 @@ if _AVAILABLE:
         ):
             B, L = input_ids.shape
 
+            if L > self.max_seq_len or self.hidden_size % self.num_heads or (self.hidden_size // self.num_heads) % 2:
+                raise ValueError('Invalid sequence length or RoPE head dimension')
+            valid = jnp.ones((B, L), dtype=bool) if attention_mask is None else attention_mask.astype(bool)
+            if valid.shape != (B, L):
+                raise ValueError('attention_mask must have shape (batch, sequence)')
             # Causal mask
             mask = jnp.triu(jnp.ones((L, L), dtype=bool), k=1)  # (L, L)
             mask = mask[None, None, :, :]                          # (1, 1, L, L)
@@ -391,13 +390,12 @@ if _AVAILABLE:
                 pad = (attention_mask[:, None, None, :] == 0)
                 mask = mask | pad
 
-            x = nn.Embed(
-                self.vocab_size, self.hidden_size,
-                dtype=self.dtype, name="embed",
-            )(input_ids)
+            embed = nn.Embed(self.vocab_size, self.hidden_size, dtype=self.dtype, name='embed')
+            x = jnp.where(valid[..., None], embed(input_ids), 0)
 
             for i in range(self.num_layers):
-                use_mamba = self.mamba_every_n > 0 and (i % self.mamba_every_n == 1)
+                use_mamba = (i in self.ssm_layers if self.ssm_layers is not None else
+                             self.mamba_every_n > 0 and i % self.mamba_every_n == 1 % self.mamba_every_n)
                 if use_mamba:
                     x = FlaxMambaBlock(
                         self.hidden_size,
@@ -406,8 +404,10 @@ if _AVAILABLE:
                         expand=self.mamba_expand,
                         rms_norm_eps=self.rms_norm_eps,
                         dtype=self.dtype,
+                        scan_mode=self.scan_mode,
+                        scan_chunk_size=self.scan_chunk_size,
                         name=f"mamba_{i}",
-                    )(x, deterministic=deterministic)
+                    )(x, mask=valid, deterministic=deterministic)
                 else:
                     x = FlaxTransformerBlock(
                         self.hidden_size,
@@ -424,8 +424,8 @@ if _AVAILABLE:
                 self.hidden_size, self.rms_norm_eps, self.dtype, name="norm"
             )(x)
 
-            # LM head — weight tying handled externally via params sharing
-            logits = nn.Dense(
+            hidden = jnp.where(valid[..., None], hidden, 0)
+            logits = embed.attend(hidden) if self.tie_embeddings else nn.Dense(
                 self.vocab_size, use_bias=False, dtype=self.dtype, name="lm_head"
             )(hidden)
 
@@ -485,10 +485,9 @@ if _AVAILABLE:
 
         def setup(self):
             _require("LMTPWrapper")
-            from models.architecture import SlimConfig  # noqa
             sc = self.cfg.backbone
             dtype = (jnp.bfloat16 if self.cfg.dtype == "bfloat16" else jnp.float32)
-            self.backbone = SlimFlaxModel.from_slim_config(sc, dtype=dtype)
+            self.backbone = SlimFlaxModel.from_config(sc, dtype=dtype)
             self.heads = LMTPHeads(
                 hidden_size=sc.hidden_size,
                 vocab_size=sc.vocab_size,
@@ -528,22 +527,20 @@ if _AVAILABLE:
                 step_tokens  (B, tokens_per_step)  — greedy token candidates
                 h_curr       (B, 1, H)             — hidden state at last pos
             """
-            _, hidden = self.backbone(token_ids, deterministic=True, return_hidden=True)
-            h_curr = hidden[:, -1:, :]     # (B, 1, H)
-            # Heads use the last hidden state position
-            lmtp_logits = self.heads(h_prev, h_curr)   # list of (B, 1, V)
-
-            tps = self.heads.tokens_per_step()
-            # Interleave head predictions with leap_k-1 gaps (greedy repeat-fill)
-            tokens: List[jnp.ndarray] = []
-            for i, logits in enumerate(lmtp_logits):
-                tok = logits[:, 0, :].argmax(-1, keepdims=True)  # (B, 1)
+            # Reference greedy decoding: auxiliary heads are not yet a verified
+            # speculative decoder. Never fabricate missing intermediate tokens.
+            tps = self.cfg.tokens_per_step()
+            if token_ids.shape[1] + tps - 1 > self.backbone.max_seq_len:
+                raise ValueError("Decode step exceeds context capacity")
+            context = token_ids
+            tokens = []
+            for _ in range(tps):
+                logits, hidden = self.backbone(context, deterministic=True, return_hidden=True)
+                tok = logits[:, -1, :].argmax(-1, keepdims=True)
                 tokens.append(tok)
-                if i < self.cfg.n_head - 1:
-                    for _ in range(self.cfg.leap_k - 1):
-                        tokens.append(tok)
-            step_tokens = jnp.concatenate(tokens[:tps], axis=1)  # (B, tps)
-            return step_tokens, h_curr
+                context = jnp.concatenate([context, tok], axis=1)
+            return jnp.concatenate(tokens, axis=1), hidden[:, -1:, :]
+
 
 
 else:
@@ -576,15 +573,16 @@ else:
 # ---------------------------------------------------------------------------
 
 def create_lmtp_model(
-    backbone_preset: str = "1.5b",
+    backbone_preset: str = "medium",
     n_head: int = 4,
     leap_k: int = 2,
     dtype: str = "bfloat16",
+    *, backbone_config=None,
 ) -> "LMTPWrapper":
-    """Create an LMTPWrapper from a SlimConfig preset.
+    """Create an LMTPWrapper from native configuration.
 
     Args:
-        backbone_preset:  "1.5b" | "3b" | "7b"
+        backbone_preset:  "small" | "medium" | "large"
         n_head:           Number of L-MTP prediction heads.
         leap_k:           Leap stride; tokens_per_step = leap_k*(n_head-1)+1.
         dtype:            "float32" | "bfloat16" (bfloat16 recommended for TPU).
@@ -593,9 +591,14 @@ def create_lmtp_model(
         LMTPWrapper (Flax Module — call .init() to obtain parameters).
     """
     _require("create_lmtp_model")
-    from models.architecture import SlimConfig
+    from config.model_config import HybridModelConfig, get_preset_config
+    if backbone_config is None:
+        if backbone_preset not in {"small", "medium", "large"}:
+            raise ValueError("Use a native small/medium/large preset or explicit backbone_config; legacy size presets are unavailable")
+        base = get_preset_config(backbone_preset)
+        backbone_config = HybridModelConfig(**{k: v for k, v in vars(base).items()})
     cfg = LMTPConfig(
-        backbone=SlimConfig.preset(backbone_preset),
+        backbone=backbone_config,
         n_head=n_head,
         leap_k=leap_k,
         dtype=dtype,
