@@ -1,0 +1,25 @@
+name: Weight quantization
+on:
+  pull_request:
+    paths:
+      - 'models/weight_quantization.py'
+      - 'tests/unit/test_weight_quantization.py'
+      - '.github/workflows/weight-quantization.yml'
+  push:
+    branches: [fix/canonical-core-stabilization]
+    paths:
+      - 'models/weight_quantization.py'
+      - 'tests/unit/test_weight_quantization.py'
+      - '.github/workflows/weight-quantization.yml'
+permissions:
+  contents: read
+jobs:
+  codec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pytest
+      - run: python -m pytest tests/unit/test_weight_quantization.py -v
