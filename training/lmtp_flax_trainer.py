@@ -207,7 +207,7 @@ if _AVAILABLE:
             def loss_fn(params):
                 ntp_logits, lmtp_logits, _ = model.apply(
                     params, ids_ext[:, :cfg.seq_len], deterministic=False,
-                    rngs={"dropout": jax.random.PRNGKey(0)},
+                    rngs={"dropout": jax.random.fold_in(jax.random.PRNGKey(cfg.seed), state.step)},
                 )
                 loss, metrics = compute_lmtp_loss(
                     ntp_logits, lmtp_logits, ids_ext, mask,
@@ -237,7 +237,7 @@ if _AVAILABLE:
             def loss_fn(params):
                 ntp_logits, lmtp_logits, _ = model.apply(
                     params, ids_ext[:, :cfg.seq_len], deterministic=False,
-                    rngs={"dropout": jax.random.PRNGKey(0)},
+                    rngs={"dropout": jax.random.fold_in(jax.random.PRNGKey(cfg.seed), state.step)},
                 )
                 loss, metrics = compute_lmtp_loss(
                     ntp_logits, lmtp_logits, ids_ext, mask,
@@ -294,7 +294,12 @@ def train_lmtp(
     logger.info("Stage 1 — L-MTP head warm-up  (%d steps)", cfg.warmup_steps)
     logger.info("=" * 60)
 
-    opt1 = _make_optimizer(cfg, cfg.warmup_steps)
+    opt1 = optax.multi_transform(
+        {"train": _make_optimizer(cfg, cfg.warmup_steps), "freeze": optax.set_to_zero()},
+        lambda params: jax.tree_util.tree_map(
+            lambda train: "train" if train else "freeze", _heads_only_mask(params)
+        ),
+    )
     state = LMTPTrainState.create(
         apply_fn=model.apply,
         params=init_params,
