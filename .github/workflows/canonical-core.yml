@@ -21,6 +21,10 @@ on:
       - 'training/lmtp_flax_trainer.py'
       - 'tests/unit/test_canonical_core_stabilization.py'
       - '.github/workflows/canonical-core.yml'
+  push:
+    branches: [fix/canonical-core-stabilization]
+    paths:
+      - '.github/workflows/canonical-core.yml'
   workflow_dispatch:
 permissions:
   contents: read
