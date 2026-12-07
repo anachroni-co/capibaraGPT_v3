@@ -35,3 +35,26 @@ def test_optimizer_freezes_backbone():
         params = optax.apply_updates(params, updates)
     assert bool(jnp.all(params["params"]["backbone"]["w"] == 1))
     assert bool(jnp.any(params["params"]["heads"]["w"] != 1))
+
+
+def test_native_hybrid_wrapper():
+    from config.model_config import HybridModelConfig
+    from models.lmtp_flax import create_lmtp_model
+    cfg = HybridModelConfig(hidden_size=16, num_heads=2, num_layers=2,
+                            vocab_size=32, max_position_embeddings=16,
+                            ssm_state_size=4, dropout_rate=0.0)
+    model = create_lmtp_model(backbone_config=cfg, n_head=2, dtype="float32")
+    ids = jnp.ones((1, 8), dtype=jnp.int32)
+    params = model.init(jax.random.PRNGKey(0), ids)
+    logits, heads, hidden = model.apply(params, ids)
+    assert logits.shape == (1, 8, 32)
+    assert len(heads) == 2
+    assert hidden.shape == (1, 8, 16)
+    assert "mamba_0" in params["params"]["backbone"]
+    assert "transformer_1" in params["params"]["backbone"]
+
+
+def test_legacy_size_preset_fails_explicitly():
+    from models.lmtp_flax import create_lmtp_model
+    with pytest.raises(ValueError):
+        create_lmtp_model("1.5b")
