@@ -29,6 +29,28 @@ The core subsystem provides:
 - **`CoreIntegratedTokenRouter`** — Routes tokens to expert sub-networks
 - **`ModularModel`** — Top-level model that assembles layers using the gate map
 
+## Modular model contract
+
+`core/modular_model.py` composes configured submodels through a shared
+forward path. A registered layer must accept the model's tensor input and
+return the output structure expected by the orchestrator. Flax modules are
+initialized and invoked through `init` / `apply`, with parameters retained
+outside the stateless module instance.
+
+At the current revision, `dual_process` is the supported registered
+submodel. Two other components are intentionally not registered as layers:
+
+- `AdaptiveSubmodel` expects a dictionary of modality tensors and has
+  additional configuration requirements. It needs an explicit adapter and
+  dedicated input contract before it can participate in this forward path.
+- `MnemosyneSemioModule` is an analysis component with
+  `process_features` / `analyze` methods, not a callable tensor layer.
+
+If either is requested in `active_module_names`, the loader now emits an
+explicit warning rather than silently skipping it or allowing a predictable
+forward-pass failure. This is a compatibility boundary, not a statement that
+these experimental components are removed from the repository.
+
 ## Layers (`layers/`)
 
 All neural network layers live here, grouped by function:
