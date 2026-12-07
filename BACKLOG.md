@@ -1,6 +1,6 @@
 # Backlog - Pending Technical Work
 
-Last updated: `2026-09-23`
+Last updated: `2026-12-07`
 
 This is the single source of truth for pending technical work in CapibaraGPT v3.
 The previous auto-generated files (`TODOs.md`, `TODOs_PRIORITIZED.md` and 20 per-folder `TODOs.md`) were removed because they were low-signal regex scrapes of code comments: the vast majority of their ~796 "pending" items were false positives (e.g. comments containing the word "Simulate", lines inside example code in READMEs, or meta-references to the TODO files themselves).
@@ -140,6 +140,111 @@ The 2026-07 pruning (46 files/directories deleted across `core/`, `capibara/` an
 - [ ] Update the outdated comments/docstrings in `services/automation`.
 - [ ] Update the `consensus/` row in `training/research/README.md`.
 - [ ] Full `pytest tests/` run passes after the pruning (no imports of deleted modules).
+
+---
+
+## ISSUE-009 — `training/hpc`: `scripts/train_eurohpc.py` does not start
+
+**Labels:** `training`, `hpc`, `marenostrum5`, `high-priority`
+
+**Scope**
+
+- `training/hpc/__init__.py`, `training/hpc/eurohpc_config.py`, `training/hpc/distributed_init.py`
+- `scripts/train_eurohpc.py`, `tests/unit/test_hpc_module.py`
+
+**Problem**
+
+`python scripts/train_eurohpc.py --system marenostrum5 --dry-run` fails with `ImportError: cannot import name 'EuroHPCTrainer' from 'training.hpc'`. There are two different `DistributedBackend` enums (`distributed_init.py`: NCCL…, `eurohpc_config.py`: DEEPSPEED/FSDP/DDP); the package exports the wrong one, which is also why `test_hpc_module.py::TestIntegration::test_full_config_pipeline` fails on `main`. Plan and context: `docs/guides/marenostrum5-training.md`.
+
+**Exit criteria**
+
+- [ ] One unambiguous backend enum (or two with distinct names); `training/hpc/__init__.py` exports what `scripts/train_eurohpc.py` imports.
+- [ ] `--dry-run` and `--generate-slurm` work for `--system marenostrum5`.
+- [ ] `tests/unit/test_hpc_module.py` passes.
+
+---
+
+## ISSUE-010 — `training`: JAX multi-node GPU training loop for MareNostrum 5
+
+**Labels:** `training`, `hpc`, `marenostrum5`, `jax`, `high-priority`
+
+**Scope**
+
+- `scripts/train_eurohpc.py` (or a new JAX entry point), `training/hpc/`
+- Reuse: `models/lmtp_flax.py`, `training/lmtp_flax_trainer.py`, `scripts/launch_axion_training.py`, `training/data_loader.py`
+
+**Problem**
+
+`scripts/train_eurohpc.py` has no training loop (`TODO: Initialize model, optimizer, dataloader`). The existing HPC layer is PyTorch-only (DeepSpeed/FSDP) but the model is JAX/Flax. Decision (2026-12-07): train in JAX on the H100 nodes; do not port the model to PyTorch.
+
+**Exit criteria**
+
+- [ ] `jax.distributed.initialize()` under SLURM; global `Mesh` over all GPUs with data parallelism and parameter/optimizer-state sharding (`NamedSharding`).
+- [ ] Data loader shards `.npy` shards per process; bf16; gradient accumulation; LR schedule.
+- [ ] Orbax checkpoints (sharded) with automatic resume from the latest checkpoint; logging only from process 0.
+- [ ] Runs end-to-end on CPU with several simulated devices (`XLA_FLAGS=--xla_force_host_platform_device_count=N`) in a test.
+
+---
+
+## ISSUE-011 — `scripts/slurm`: MareNostrum 5 job script and verified system specs
+
+**Labels:** `hpc`, `marenostrum5`, `infra`, `medium-priority`
+
+**Scope**
+
+- `scripts/slurm/` (new `train_*_marenostrum5.sh`), `training/hpc/eurohpc_config.py` (`EuroHPCSystem.MARENOSTRUM5`)
+
+**Problem**
+
+There is no MareNostrum 5 SLURM script (only Leonardo, LUMI and JUWELS, which launch the empty script). The MN5 `SystemSpecs` say 80 GB per GPU (MN5 accelerated nodes are believed to have 64 GB H100) and list module names that have not been checked on the system.
+
+**Exit criteria**
+
+- [ ] Specs (GPU memory, CPUs per node, modules or container, NCCL/IB settings) verified against the BSC MareNostrum 5 user guide and corrected.
+- [ ] SLURM script with account/partition/QoS placeholders, `srun` launch for the JAX loop, output/checkpoint paths on GPFS.
+- [ ] Hostname auto-detection confirmed on an MN5 login node.
+
+---
+
+## ISSUE-012 — `hpc`: offline environment for MareNostrum 5 jobs
+
+**Labels:** `hpc`, `marenostrum5`, `infra`, `medium-priority`
+
+**Scope**
+
+- New container definition (Apptainer `.def`) and staging script under `scripts/slurm/` or `scripts/hpc/`
+- `training/data_loader.py`, tokenizer/model loading paths, W&B/HF settings in the job script
+
+**Problem**
+
+MareNostrum 5 compute nodes have no internet access. There is no container image (only a Dockerfile), no pre-staging of data/tokenizer/weights, and nothing forces Hugging Face or W&B to work offline.
+
+**Exit criteria**
+
+- [ ] Apptainer image with pinned JAX/CUDA versions, built outside MN5 and documented.
+- [ ] Script to stage data shards, tokenizer and initial weights onto GPFS from a transfer node.
+- [ ] Job runs with `HF_HUB_OFFLINE=1`, `HF_DATASETS_OFFLINE=1`, `WANDB_MODE=offline`; no runtime downloads.
+
+---
+
+## ISSUE-013 — `hpc`: validation runs on MareNostrum 5 before a large allocation
+
+**Labels:** `hpc`, `marenostrum5`, `validation`, `medium-priority`
+
+**Scope**
+
+- Job scripts from ISSUE-011; results recorded in `docs/guides/marenostrum5-training.md`
+
+**Problem**
+
+Nothing has been run on MareNostrum 5. Scaling efficiency, throughput and checkpoint/resume behaviour are unknown, so the size of the allocation to request cannot be justified.
+
+**Exit criteria**
+
+- [ ] Smoke run: 1 node on the debug QoS completes N steps and writes a checkpoint.
+- [ ] Scaling runs on 2 and 4 nodes with tokens/s per GPU recorded.
+- [ ] A killed job resumes from its last checkpoint with identical loss curve continuation.
+- [ ] Results and the resulting allocation estimate written to the guide.
 
 ---
 

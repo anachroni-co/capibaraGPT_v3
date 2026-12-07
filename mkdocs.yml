@@ -81,6 +81,7 @@ nav:
       - Getting Started: guides/getting-started.md
       - Configuration: guides/configuration.md
       - Adding Layers: guides/adding-layers.md
+      - Training on MareNostrum 5: guides/marenostrum5-training.md
   - API Reference:
       - Core: api/core.md
       - Layers: api/layers.md
