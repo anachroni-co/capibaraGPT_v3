@@ -1,57 +1,70 @@
 # CapibaraGPT v3
 
-Experimental open-source foundation model stack for research and education.
+Experimental open-source foundation model stack for research and education,
+built around a native hybrid SSM + attention backbone.
 
 ## What this repository includes
 
+- Native hybrid backbone: interleaved Transformer and Mamba blocks with
+  L-MTP heads, trainable on CPU (Google Axion) with JAX (see below).
 - Multi-backend core runtime (CPU, optional GPU/TPU).
-- Training modules (consensus, strategies, federated paths).
-- Inference modules (including quantization/hybrid experiments).
+- Training modules (consensus, strategies, federated paths, L-MTP).
+- Inference modules: INT8 and other quantization paths, KV cache and
+  KV-cache compression, speculative decoding, Think-Anywhere and
+  special-token streaming filters.
+- Safety tooling for AI Act compliance: guardrails and cryptographic
+  watermarking of generated text.
 - Data pipelines and dataset tooling.
 - Optional services and integrations.
 - Test and benchmark suites.
 
-## Historical Repository Snapshot
+## Repository in numbers
 
-Snapshot date: `2026-04-20` (historical, not live metrics). The file counts, LOC figures, and folder breakdown below describe the repository at that date and must not be used as current repository measurements.
-
-### Snapshot
+Measured on 2026-12-07 at commit `bc1bf9f` with the commands in
+[Reproduce metrics](#reproduce-metrics). These figures change with every
+merge; re-run the commands for current values.
 
 | Metric | Value |
 |---|---:|
-| Python files (repo only) | ~594 |
-| Markdown files (repo only) | ~70 |
-| Python LOC (repo only) | ~180,000 |
-| Test files (repo only) | 38 |
-| Test functions (`def test_*`, `async def test_*`) | ~466 |
+| Python files | 609 |
+| Markdown files | 80 |
+| Python LOC | ~186,000 |
+| Test files (`test_*.py`) | 56 |
+| Test functions (`def test_*`, `async def test_*`) | ~925 |
 
-### Python LOC by top-level folder (approximate)
+### Python LOC by top-level folder
 
 | Folder | LOC |
 |---|---:|
-| `training` | 35,177 |
-| `core` | 28,474 |
-| `capibara` | 14,605 |
-| `services` | 10,601 |
-| `data` | 10,162 |
-| `sub_models` | 9,616 |
-| `agents` | 8,873 |
-| `jax` | 8,788 |
-| `utils` | 7,607 |
-| `inference` | 6,208 |
+| `training` | 34,857 |
+| `capibara` | 21,667 |
+| `core` | 17,902 |
+| `scripts` | 14,892 |
+| `tests` | 13,677 |
+| `data` | 11,537 |
+| `services` | 11,241 |
+| `sub_models` | 10,442 |
+| `agents` | 9,978 |
+| `utils` | 8,729 |
 
 ```mermaid
 xychart-beta
     title "Python LOC by Folder (Top 10)"
-    x-axis [training, core, capibara, services, data, sub_models, agents, jax, utils, inference]
+    x-axis [training, capibara, core, scripts, tests, data, services, sub_models, agents, utils]
     y-axis "LOC" 0 --> 36000
-    bar [35177, 28474, 14605, 10601, 10162, 9616, 8873, 8788, 7607, 6208]
+    bar [34857, 21667, 17902, 14892, 13677, 11537, 11241, 10442, 9978, 8729]
 ```
 
 ## Current reality
 
 This is an active research codebase, not a production-hardened product.
 Some modules are fully functional, while others are still under active implementation.
+
+Known limitations:
+
+- Several advanced paths still include placeholder/mock logic (see `BACKLOG.md`).
+- Hardware-specific features depend on external stacks and environment.
+- Performance numbers can vary significantly across machines.
 
 Pending technical work lives in a single file:
 
@@ -121,18 +134,67 @@ python -m benchmarks run
 
 ## Repository layout
 
-- `core/`: model/runtime components.
+- `models/`: the native hybrid backbone (`lmtp_flax.py`), the selective
+  scan (`selective_scan.py`) and pretrained-backbone loaders.
+- `core/`: model/runtime components, including the modular model and its
+  submodel contract (`docs/architecture/overview.md`).
   - `core/think_anywhere/` — Think-Anywhere reasoning module (see below).
   - `core/special_tokens/` — structured meta-token framework (see below).
 - `training/`: training systems and strategies.
   - `training/data_capture/` — training data capture pipeline (see below).
-- `inference/`: inference engines and quantization paths.
+- `inference/`: inference engines and quantization paths
+  (`capibara/inference/` adds KV-cache compression, speculative decoding
+  and watermarking).
 - `data/`: datasets, processing, and loading.
 - `capibara/`: specialized modules (VQ, SSM, routers, optimizations).
 - `services/`: optional service-level integrations.
 - `sub_models/`: specialized expert modules.
-- `tests/`: unit/integration/security/benchmark tests.
+- `scripts/`: training launchers, corpus tooling and GGUF export.
+- `tests/`: unit/integration/security/numerical-regression/benchmark tests.
 - `docs/`: project documentation.
+
+## Native hybrid backbone
+
+`models/lmtp_flax.py` defines the default model (`SlimFlaxModel`, configured
+with `HybridModelConfig`). It interleaves two block types; with the default
+configuration even layers are Mamba (SSM) and odd layers are attention:
+
+```
+Embedding (vocab → hidden, tied with lm_head)
+  ├─ FlaxTransformerBlock  RMSNorm → causal RoPE attention → SwiGLU MLP
+  ├─ FlaxMambaBlock        conv1d → selective SSM scan → SiLU gate
+  └─ … (repeated num_layers times)
+RMSNorm → lm_head (weight-tied)  +  L-MTP heads (look-ahead multi-token)
+```
+
+- **Selective scan** (`models/selective_scan.py`): `sequential`,
+  `associative` and `chunked` modes, tested in CI against a reference
+  implementation and a streaming continuation (outputs, states and
+  gradients).
+- **Numerical guarantees** covered by regression tests: causal attention,
+  masked recurrence, FP32 normalization and recurrent state, tied
+  embeddings, FP32 L-MTP losses.
+- **Modular submodels**: `core/modular_model.py` runs registered Flax
+  submodels with their own parameters and rejects incompatible ones with an
+  explicit warning; `dual_process` is the registered submodel today. See
+  `docs/architecture/overview.md`.
+
+### Model presets
+
+Presets of `scripts/launch_axion_training.py`. Parameter counts measured by
+initialising each model (`jax.eval_shape`) at `bc1bf9f`, with a 32k BPE
+tokenizer and with the legacy byte-level vocabulary (512):
+
+| Preset | Params (BPE 32k) | Params (bytes) | d | L | H | seq |
+|---|---:|---:|---|---|---|---|
+| `smoke` | 19.5M | 3.4M | 256 | 4 | 4 | 256 |
+| `small` | 56.7M | 24.4M | 512 | 8 | 8 | 512 |
+| `medium` | 128.9M | 80.5M | 768 | 12 | 12 | 1024 |
+| `full` | 206.4M | 141.9M | 1024 | 12 | 16 | 2048 |
+| `large` | 520.7M | 440.1M | 1280 | 24 | 20 | 1024 |
+
+Throughput on Axion has not been re-measured for the native backbone yet;
+the figures published for the previous Slim model no longer apply.
 
 ## Think-Anywhere reasoning
 
@@ -553,20 +615,17 @@ Corpora validated on Google Axion c4a-standard-32:
 
 ## Google Axion ARM64 training
 
-`scripts/launch_axion_training.py` runs the Slim 200M model on Google Cloud
-**c4a-standard-32** (32 vCPU, 128 GB RAM, Neoverse V2) using JAX CPU backend.
-No GPU or TPU required.
+`scripts/launch_axion_training.py` trains the native hybrid backbone on
+Google Cloud **c4a-standard-32** (32 vCPU, 128 GB RAM, Neoverse V2) using
+the JAX CPU backend. No GPU or TPU required. Checkpoint loading is
+weights-only (not exact training resumption), and checkpoints from the
+legacy Slim presets are rejected.
 
-### Model presets
+### Choosing a preset
 
-| Preset | Params | d | L | H | seq | Axion tok/s | 5k steps |
-|---|---|---|---|---|---|---|---|
-| `smoke` | ~4M | 256 | 4 | 4 | 256 | ~25 000 | ~1 min |
-| `small` | ~34M | 512 | 8 | 8 | 512 | ~3 400 | ~6 h |
-| `medium` | ~114M | 768 | 12 | 12 | 1024 | ~800 | ~27 h |
-| `full` | ~202M | 1024 | 12 | 16 | 2048 | ~200 | ~4 d |
-
-Throughput measured on a live c4a-standard-32 VM — 8–12× better than initial estimates.
+See [Model presets](#model-presets) above. Pass `--tokenizer` to train with a
+BPE vocabulary (32k); without it the launcher falls back to the byte-level
+vocabulary (512).
 
 ### Quick start
 
@@ -579,7 +638,7 @@ python scripts/launch_axion_training.py \
     --data-dir data/tokenized/ \
     --preset smoke --steps 200
 
-# Small model overnight
+# Small model
 python scripts/launch_axion_training.py \
     --data-dir data/tokenized/ \
     --preset small --steps 5000 \
@@ -602,12 +661,20 @@ Config reference: `config/configs_toml/arm_axion/training.toml`
 
 ### TPU training
 
-For TPU v5e/v6e, use `scripts/launch_tpu_training.py` with `--mesh-rows`
-and `--mesh-cols` matching your topology (2×2 for v5e-4, 8×8 for v6e-64).
+TPU v6e support lives in `training/tpu/` (`TPUv6eRobustTrainer`,
+`TPUv6eConfig` and related strategies). There is no standalone TPU launcher
+script in `scripts/` yet.
 
-- Several advanced paths still include placeholder/mock logic (see `BACKLOG.md`).
-- Hardware-specific features depend on external stacks and environment.
-- Performance numbers can vary significantly across machines.
+## Research program and HPC
+
+- **Research program** — `docs/research/` specifies the open research lines
+  (SSM, attention, memory, experts, data, scaling, compression, distributed
+  training, training evolution). It is a specification, not a list of
+  implemented features.
+- **MareNostrum 5 (EuroHPC)** — training on MareNostrum 5 is planned but not
+  ready: the plan and its status are in
+  `docs/guides/marenostrum5-training.md`, and the pending work is tracked in
+  `BACKLOG.md` (ISSUE-009 … ISSUE-013).
 
 ## Reproduce metrics
 
