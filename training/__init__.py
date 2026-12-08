@@ -1,61 +1,26 @@
-"""
-Training Module - CapibaraGPT v3
+"""Training exports are lazy so HPC bootstrap does not initialize ML runtimes."""
+from importlib import import_module
 
-Meta-consensus training system with HuggingFace integration:
-- unified_consensus: Base consensus coordination
-- enhanced_hf_consensus_strategy: HuggingFace-optimized consensus
-- hybrid_expert_router: Multi-tier expert routing
-- meta_consensus_system: Higher-order consensus coordination
-"""
-
-import logging
-
-logger = logging.getLogger(__name__)
-
-# Unified consensus
-try:
-    from .unified_consensus import UnifiedConsensusStrategy, ConsensusConfig
-    UNIFIED_AVAILABLE = True
-except ImportError:
-    UNIFIED_AVAILABLE = False
-    UnifiedConsensusStrategy = None
-    ConsensusConfig = None
-
-# Enhanced HuggingFace consensus
-try:
-    from .enhanced_hf_consensus_strategy import EnhancedHFConsensusStrategy, ServerlessExpertConfig
-    HF_CONSENSUS_AVAILABLE = True
-except ImportError:
-    HF_CONSENSUS_AVAILABLE = False
-    EnhancedHFConsensusStrategy = None
-    ServerlessExpertConfig = None
-
-# Meta-consensus system
-try:
-    from .meta_consensus_system import MetaConsensusSystem, MetaConsensusConfig, create_meta_consensus_system
-    META_CONSENSUS_AVAILABLE = True
-except ImportError:
-    META_CONSENSUS_AVAILABLE = False
-    MetaConsensusSystem = None
-    MetaConsensusConfig = None
-    create_meta_consensus_system = None
+_GROUPS = {
+    "unified_consensus": ("UNIFIED_AVAILABLE", "UnifiedConsensusStrategy", "ConsensusConfig"),
+    "enhanced_hf_consensus_strategy": ("HF_CONSENSUS_AVAILABLE", "EnhancedHFConsensusStrategy", "ServerlessExpertConfig"),
+    "meta_consensus_system": ("META_CONSENSUS_AVAILABLE", "MetaConsensusSystem", "MetaConsensusConfig", "create_meta_consensus_system"),
+}
+__all__ = [name for group in _GROUPS.values() for name in group]
 
 
-__all__ = [
-    # Unified consensus
-    "UnifiedConsensusStrategy",
-    "ConsensusConfig",
-    # HuggingFace consensus
-    "EnhancedHFConsensusStrategy",
-    "ServerlessExpertConfig",
-    # Hybrid router
-    # BTX training
-    # Meta-consensus
-    "MetaConsensusSystem",
-    "MetaConsensusConfig",
-    "create_meta_consensus_system",
-    # Availability flags
-    "UNIFIED_AVAILABLE",
-    "HF_CONSENSUS_AVAILABLE",
-    "META_CONSENSUS_AVAILABLE",
-]
+def __getattr__(name):
+    for module, group in _GROUPS.items():
+        if name not in group:
+            continue
+        try:
+            loaded = import_module("." + module, __name__)
+        except ImportError:
+            values = {key: None for key in group[1:]}
+            values[group[0]] = False
+        else:
+            values = {key: getattr(loaded, key) for key in group[1:]}
+            values[group[0]] = True
+        globals().update(values)
+        return values[name]
+    raise AttributeError(name)

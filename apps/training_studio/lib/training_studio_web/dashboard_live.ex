@@ -20,7 +20,18 @@ defmodule TrainingStudioWeb.DashboardLive do
       end)
   end
 
-  def handle_event("refresh", _, socket), do: {:noreply, refresh(socket)}
+  defp refresh_selected(socket) do
+    case socket.assigns.selected do
+      %{"id" => id} ->
+        case ApiClient.request(:get, "/experiments/#{id}") do
+          {:ok, exp} -> assign(socket, selected: exp, confirm: nil)
+          {:error, e} -> assign(socket, selected: nil, confirm: nil, polling: false, error: e)
+        end
+      _ -> socket
+    end
+  end
+
+  def handle_event("refresh", _, socket), do: {:noreply, socket |> refresh() |> refresh_selected()}
   def handle_event("create", %{"experiment" => params}, socket) do
     try do
       body = Map.take(params, ["dataset_id", "preset", "precision"])
@@ -28,7 +39,7 @@ defmodule TrainingStudioWeb.DashboardLive do
         body, fn k, acc -> Map.put(acc, k, String.to_integer(Map.fetch!(params, k))) end)
       body = Map.put(body, "learning_rate", String.to_float(Map.fetch!(params, "learning_rate")))
       case ApiClient.request(:post, "/experiments", body) do
-        {:ok, exp} -> {:noreply, refresh(assign(socket, selected: exp, status: nil, metrics: [], logs: nil, polling: false, checkpoints: nil, accounting: nil, notice: "Borrador creado"))}
+        {:ok, exp} -> {:noreply, refresh(assign(socket, selected: exp, status: nil, metrics: [], logs: nil, polling: false, checkpoints: nil, accounting: nil, confirm: nil, notice: "Borrador creado"))}
         {:error, e} -> {:noreply, assign(socket, :error, e)}
       end
     rescue
@@ -53,7 +64,7 @@ defmodule TrainingStudioWeb.DashboardLive do
         socket = refresh(socket)
         exp = Enum.find(socket.assigns.experiments, &(&1["id"] == id)) || socket.assigns.selected
         {:noreply, assign(socket, selected: exp, notice: "Solicitud aceptada; consultar estado SLURM")}
-      {:error, e} -> {:noreply, assign(refresh(socket), :error, e)}
+      {:error, e} -> {:noreply, assign(socket |> refresh() |> refresh_selected(), :error, e)}
     end
   end
   def handle_event("status", _, %{assigns: %{selected: %{"id" => id}}} = socket) do

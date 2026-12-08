@@ -20,7 +20,8 @@ def main():
     cfg = ExperimentConfig.load(args.config)
     os.environ.update(HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1",
                       TRANSFORMERS_OFFLINE="1", WANDB_MODE="offline",
-                      JAX_PLATFORMS=cfg.platform)
+                      JAX_PLATFORMS=cfg.platform,
+                      CAPIBARA_LOCAL_DEVICE_COUNT=str(cfg.devices_per_node))
     from training.hpc.jax_distributed import initialize_jax, data_parallel_mesh
     topology = initialize_jax()
     import jax

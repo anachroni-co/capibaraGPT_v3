@@ -11,5 +11,5 @@ defmodule TrainingStudioWeb.OperatorAuth do
     |> mark_session()
   end
   defp mark_session(%Plug.Conn{halted: true} = conn), do: conn
-  defp mark_session(conn), do: put_session(conn, :operator, true)
+  defp mark_session(conn), do: conn |> fetch_session() |> put_session("operator", true)
 end

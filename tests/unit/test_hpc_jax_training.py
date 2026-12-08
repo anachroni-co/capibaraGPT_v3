@@ -38,3 +38,13 @@ def test_native_optimizer_step_and_checkpoint(tmp_path):
     restored = restore_full_state(tmp_path / "checkpoint", state, meta)
     for a, b in zip(jax.tree_util.tree_leaves(updated), jax.tree_util.tree_leaves(restored)):
         np.testing.assert_array_equal(a, b)
+
+    ids2, labels2 = global_microbatches(dataset, 1, 2, mesh)
+    key2 = jax.device_put(jax.random.fold_in(key, 1), rep)
+    continuous, loss_a = step(updated, ids2, labels2, key2)
+    resumed, loss_b = step(restored, ids2, labels2, key2)
+    np.testing.assert_allclose(loss_a, loss_b, rtol=1e-6, atol=1e-7)
+    for a, b in zip(jax.tree_util.tree_leaves(continuous), jax.tree_util.tree_leaves(resumed)):
+        np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-7)
+    with pytest.raises(ValueError):
+        restore_full_state(tmp_path / "checkpoint", state, {**meta, "seed": 1})

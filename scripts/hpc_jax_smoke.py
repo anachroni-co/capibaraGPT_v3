@@ -14,6 +14,8 @@ def main():
     parser.add_argument("--platform", choices=["cpu", "gpu"], default="gpu")
     args = parser.parse_args()
     from training.hpc.jax_distributed import initialize_jax, data_parallel_mesh
+    import os
+    os.environ['CAPIBARA_LOCAL_DEVICE_COUNT'] = str(args.expected_local_devices)
     topology = initialize_jax()
     import jax
     import jax.numpy as jnp

@@ -1,5 +1,6 @@
 """Remote SLURM operations. Never classify an absent job as completed."""
 import re
+import subprocess
 from ..compute_provider import JobRef, JobState, JobStatus
 
 
@@ -33,8 +34,12 @@ class SlurmClient:
 
     def status(self, ref):
         ident = job_id(ref.scheduler_id)
-        queue = self.transport.run(["squeue", "--jobs", ident, "--noheader",
-                                    "--format=%i|%T"])
+        try:
+            queue = self.transport.run(["squeue", "--jobs", ident, "--noheader",
+                                        "--format=%i|%T"])
+        except subprocess.CalledProcessError:
+            # Completed jobs can disappear from squeue with a nonzero exit.
+            queue = ""
         for line in queue.splitlines():
             parts = line.strip().split("|")
             if len(parts) == 2 and parts[0] == ident:

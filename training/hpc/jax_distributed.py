@@ -42,6 +42,7 @@ def initialize_jax(env=None, *, jax_module=None):
             cluster_detection_method="slurm",
             num_processes=topology.process_count,
             process_id=topology.process_index,
+            local_device_ids=list(range(int(os.environ.get("CAPIBARA_LOCAL_DEVICE_COUNT", "4")))),
         )
     if (jax_module.process_count(), jax_module.process_index()) != (
         topology.process_count, topology.process_index
