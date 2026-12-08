@@ -48,6 +48,7 @@ try:
     from training.hpc.eurohpc_config import (
         EuroHPCConfig,
         EuroHPCSystem,
+        DistributedBackend as TrainingBackend,
         detect_eurohpc_system,
         SYSTEM_SPECS,
     )
@@ -477,7 +478,7 @@ class TestIntegration:
             system=EuroHPCSystem.JUWELS,
             nodes=8,
             model_size="30B",
-            backend=DistributedBackend.DEEPSPEED,
+            backend=TrainingBackend.DEEPSPEED,
             zero_stage=3,
             cpu_offload=True,
         )
@@ -502,3 +503,10 @@ class TestIntegration:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_public_hpc_exports():
+    from training.hpc import EuroHPCTrainer, DistributedBackend, detect_eurohpc_system
+    assert EuroHPCTrainer is not None
+    assert DistributedBackend.DEEPSPEED.value == "deepspeed"
+    assert callable(detect_eurohpc_system)

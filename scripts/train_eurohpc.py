@@ -42,6 +42,8 @@ from training.hpc import (
     is_main_process,
 )
 
+from training.hpc.slurm_launcher import SlurmLauncher
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
@@ -151,8 +153,7 @@ def generate_slurm_script(config: EuroHPCConfig, args):
     slurm_dir = Path("slurm_jobs")
     slurm_dir.mkdir(exist_ok=True)
 
-    # Generate script
-    trainer = EuroHPCTrainer(config)
+    # Rendering a job must not initialize a distributed runtime.
 
     script_path = slurm_dir / f"{config.job_name}.sh"
     training_args = [
@@ -167,11 +168,12 @@ def generate_slurm_script(config: EuroHPCConfig, args):
         "--run",
     ]
 
-    trainer.generate_slurm_script(
-        output_path=str(script_path),
-        training_script="scripts/train_eurohpc.py",
-        training_args=training_args,
-    )
+    slurm_config = config.get_slurm_config()
+    slurm_config.training_script = "scripts/train_eurohpc.py"
+    slurm_config.training_args = training_args
+    if config.backend == DistributedBackend.DEEPSPEED:
+        slurm_config.deepspeed_config = str(Path(config.output_dir) / "deepspeed_config.json")
+    SlurmLauncher(slurm_config).generate_script(str(script_path))
 
     logger.info(f"SLURM script generated: {script_path}")
     logger.info(f"Submit with: sbatch {script_path}")
@@ -188,69 +190,7 @@ def generate_slurm_script(config: EuroHPCConfig, args):
 def run_training(config: EuroHPCConfig, args):
     """Run distributed training."""
 
-    # Print job info if in SLURM
-    if detect_slurm_environment():
-        job_info = get_slurm_job_info()
-        logger.info(f"Running in SLURM job: {job_info}")
-
-    # Initialize trainer
-    trainer = EuroHPCTrainer(config)
-
-    if is_main_process():
-        logger.info("=" * 60)
-        logger.info("CapibaraGPT EuroHPC Training")
-        logger.info("=" * 60)
-        logger.info(f"System: {config.system.value}")
-        logger.info(f"Nodes: {config.nodes}")
-        logger.info(f"Total GPUs: {config.total_gpus}")
-        logger.info(f"Model size: {config.model_size}")
-        logger.info(f"Backend: {config.backend.value}")
-        logger.info(f"Global batch size: {config.global_batch_size}")
-        logger.info(f"Learning rate: {config.learning_rate}")
-        logger.info("=" * 60)
-
-    # Load checkpoint if resuming
-    checkpoint = None
-    if args.resume:
-        checkpoint = trainer.load_checkpoint(args.resume)
-        if checkpoint:
-            logger.info(f"Resumed from checkpoint: step {checkpoint.get('step', 'unknown')}")
-    elif trainer.checkpoint_manager.get_latest_checkpoint():
-        checkpoint = trainer.load_checkpoint()
-        if checkpoint:
-            logger.info(f"Auto-resumed from latest checkpoint: step {checkpoint.get('step', 'unknown')}")
-
-    # TODO: Initialize model, optimizer, dataloader
-    # This is where you would add the actual training loop
-    # For now, we just demonstrate the infrastructure
-
-    logger.info("Training infrastructure initialized successfully!")
-    logger.info("To complete training, implement the training loop with your model.")
-
-    # Example training loop structure:
-    """
-    model = create_model(config.model_size)
-    model = trainer.wrap_model(model)
-    optimizer = create_optimizer(model, config.learning_rate)
-    dataloader = create_dataloader(config.micro_batch_size)
-
-    start_step = checkpoint.get('step', 0) if checkpoint else 0
-
-    for step, batch in enumerate(dataloader, start=start_step):
-        if step >= config.max_steps:
-            break
-
-        loss = train_step(model, batch, optimizer)
-
-        if trainer.checkpoint_manager.should_save(step):
-            trainer.save_checkpoint(
-                step=step,
-                epoch=0,
-                model_state=model.state_dict(),
-                optimizer_state=optimizer.state_dict(),
-                metrics={'loss': loss},
-            )
-    """
+    raise NotImplementedError("EuroHPC training loop is not implemented; refusing to consume compute allocation.")
 
 
 def main():

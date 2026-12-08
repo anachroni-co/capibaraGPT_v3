@@ -10,6 +10,7 @@ Handles multi-node distributed training setup with support for:
 
 import os
 import socket
+from datetime import timedelta
 import logging
 from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any
@@ -204,7 +205,7 @@ def init_distributed(config: Optional[DistributedConfig] = None) -> DistributedC
             os.environ.setdefault("NCCL_IB_GID_INDEX", "3")
 
     # Initialize process group
-    timeout = torch.distributed.timedelta(minutes=config.nccl_timeout_minutes)
+    timeout = timedelta(minutes=config.nccl_timeout_minutes)
 
     try:
         dist.init_process_group(
