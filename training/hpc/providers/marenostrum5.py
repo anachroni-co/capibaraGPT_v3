@@ -39,7 +39,7 @@ class MareNostrumProvider:
         # The checkpoint location is controlled by deployment, not by the browser.
         if cfg.checkpoint_dir != f"{root}/checkpoints":
             raise ValueError("Checkpoint directory must match experiment root")
-        self.registry.reserve(experiment_id)
+        self.registry.reserve(experiment_id, allocation.nodes * 4 * allocation.minutes, p.total_gpu_minutes)
         # Any failure leaves SUBMITTING for explicit reconciliation; no automatic retry.
         self.transport.run(["mkdir", "-m", "700", "--", root])
         self.transport.upload_new(f"{root}/experiment.json", json.dumps(asdict(cfg)))
@@ -105,3 +105,13 @@ class MareNostrumProvider:
         result = self.transport.run(["sacct", "-X", "-j", ident, "--noheader",
             "--parsable2", "--format=JobIDRaw,ElapsedRaw,AllocTRES,State"])
         return parse_accounting(result, ident)
+
+    def reconcile_confirmed(self, experiment_id):
+        """Recover only a previously persisted scheduler acknowledgement."""
+        ident = self.registry.confirmed_job(experiment_id)
+        if ident is None:
+            return None
+        return JobRef(self.name, ident)
+
+    def history(self, experiment_id):
+        return self.registry.history(experiment_id)

@@ -165,4 +165,27 @@ def create_app(*, token, store, profile, datasets, provider_factory):
         return {"experiments": result,
                 "warning": "Recent snapshots only; loss is not directly comparable across different datasets or steps"}
 
+    @app.get("/experiments/{ident}/history")
+    def history(ident: str):
+        get(ident)
+        return {"events": provider.history(ident)}
+
+    @app.post("/experiments/{ident}/reconcile")
+    def reconcile(ident: str):
+        exp = get(ident)
+        if exp["state"] == "SUBMITTED":
+            return exp
+        if exp["state"] != "SUBMITTING":
+            raise HTTPException(409, "No pending submission")
+        job = provider.reconcile_confirmed(ident)
+        if job is None:
+            raise HTTPException(409, "No durable scheduler acknowledgement; manual reconciliation required")
+        try:
+            store.submitted(ident, job.scheduler_id)
+        except RuntimeError:
+            current = get(ident)
+            if current["job_id"] != job.scheduler_id:
+                raise HTTPException(409, "Conflicting submission state") from None
+        return get(ident)
+
     return app

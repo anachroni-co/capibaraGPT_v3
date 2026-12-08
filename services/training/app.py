@@ -13,6 +13,8 @@ from .api import create_app
 def app_factory():
     cfg = json.loads(Path(os.environ["CAPIBARA_TRAINING_PROFILE"]).read_text())
     profile = ClusterConfig(**cfg["cluster"])
+    if profile.total_gpu_minutes is None:
+        raise ValueError("Configure total_gpu_minutes before enabling submissions")
     transport = SSHClient(cfg["ssh_alias"])
     registry = ExperimentRegistry(cfg["submission_db"])
     return create_app(token=os.environ["CAPIBARA_TRAINING_TOKEN"],

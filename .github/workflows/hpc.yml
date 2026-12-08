@@ -39,4 +39,4 @@ jobs:
       - run: python scripts/train_jax_hpc.py --help
 
       - run: pip install -r requirements-training-api.txt
-      - run: python -m pytest tests/unit/test_hpc_training_api.py tests/unit/test_hpc_metrics.py tests/unit/test_hpc_experiment_analysis.py tests/unit/test_hpc_stabilization.py -v
+      - run: python -m pytest tests/unit/test_hpc_training_api.py tests/unit/test_hpc_metrics.py tests/unit/test_hpc_experiment_analysis.py tests/unit/test_hpc_stabilization.py tests/unit/test_hpc_submission_safety.py -v
