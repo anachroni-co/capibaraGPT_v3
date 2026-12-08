@@ -7,6 +7,7 @@ from training.hpc.experiment_config import ExperimentConfig
 from training.hpc.providers.marenostrum5 import Allocation
 from .authentication import require_token
 from .schemas import ExperimentRequest
+from .metrics_service import parse_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -99,5 +100,33 @@ def create_app(*, token, store, profile, datasets, provider_factory):
         except Exception:
             raise HTTPException(503, "Cancellation not confirmed") from None
         return {"job_id": job.scheduler_id, "cancellation_requested": True}
+
+    @app.get("/clusters/{cluster_id}/health")
+    def health(cluster_id: str):
+        if cluster_id != provider.name:
+            raise HTTPException(404, "Cluster not found")
+        try:
+            return provider.health()
+        except Exception:
+            raise HTTPException(503, "Connection or scheduler tools unavailable") from None
+
+    @app.get("/experiments/{ident}/logs")
+    def logs(ident: str, stream: str = Query("out", pattern="^(out|err)$")):
+        job = ref(ident)
+        try:
+            content = provider.logs(job, stream)
+            return {"stream": stream, "text": content[-65536:], "snapshot": True}
+        except Exception:
+            raise HTTPException(503, "Log snapshot unavailable") from None
+
+    @app.get("/experiments/{ident}/metrics")
+    def metrics(ident: str):
+        job = ref(ident)
+        devices = get(ident)["specification"]["nodes"] * 4
+        try:
+            points = parse_metrics(provider.logs(job, "out"), devices)
+            return {"points": points, "snapshot": True, "allocated_gpus": devices}
+        except Exception:
+            raise HTTPException(503, "Metrics snapshot unavailable") from None
 
     return app

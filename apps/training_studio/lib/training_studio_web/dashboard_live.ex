@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false)
     {:ok, if(connected?(socket), do: refresh(socket), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -28,7 +28,7 @@ defmodule TrainingStudioWeb.DashboardLive do
         body, fn k, acc -> Map.put(acc, k, String.to_integer(Map.fetch!(params, k))) end)
       body = Map.put(body, "learning_rate", String.to_float(Map.fetch!(params, "learning_rate")))
       case ApiClient.request(:post, "/experiments", body) do
-        {:ok, exp} -> {:noreply, refresh(assign(socket, selected: exp, status: nil, notice: "Borrador creado"))}
+        {:ok, exp} -> {:noreply, refresh(assign(socket, selected: exp, status: nil, metrics: [], logs: nil, polling: false, notice: "Borrador creado"))}
         {:error, e} -> {:noreply, assign(socket, :error, e)}
       end
     rescue
@@ -38,7 +38,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   def handle_event("select", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.experiments, &(&1["id"] == id)) do
       nil -> {:noreply, socket}
-      exp -> {:noreply, assign(socket, selected: exp, status: nil, confirm: nil)}
+      exp -> {:noreply, assign(socket, selected: exp, status: nil, confirm: nil, metrics: [], logs: nil, polling: false, monitor_error: nil)}
     end
   end
   def handle_event("ask", %{"action" => action}, socket) when action in ["submit", "cancel"] do
@@ -62,7 +62,56 @@ defmodule TrainingStudioWeb.DashboardLive do
       {:error, e} -> {:noreply, assign(socket, :error, e)}
     end
   end
+  def handle_event("monitor", _, socket), do: {:noreply, monitor(socket)}
+  def handle_event("polling", _, socket) do
+    if socket.assigns.polling do
+      {:noreply, assign(socket, :polling, false)}
+    else
+      generation = make_ref()
+      Process.send_after(self(), {:monitor_tick, generation}, 15_000)
+      {:noreply, assign(socket, polling: true, poll_generation: generation)}
+    end
+  end
+  def handle_event("logs", %{"stream" => stream}, %{assigns: %{selected: %{"id" => id, "job_id" => job}}} = socket)
+      when stream in ["out", "err"] and is_binary(job) do
+    case ApiClient.request(:get, "/experiments/#{id}/logs?stream=#{stream}") do
+      {:ok, %{"text" => text}} -> {:noreply, assign(socket, logs: text, monitor_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, monitor_error: e)}
+      _ -> {:noreply, assign(socket, monitor_error: "Respuesta inesperada")}
+    end
+  end
   def handle_event(_, _, socket), do: {:noreply, socket}
+
+  def handle_info({:monitor_tick, generation}, socket) do
+    if socket.assigns.polling and socket.assigns[:poll_generation] == generation do
+      socket = monitor(socket)
+      if socket.assigns.polling, do: Process.send_after(self(), {:monitor_tick, generation}, 15_000)
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  defp monitor(%{assigns: %{selected: %{"id" => id, "job_id" => job}}} = socket) when is_binary(job) do
+    case ApiClient.request(:get, "/experiments/#{id}/metrics") do
+      {:ok, %{"points" => points}} -> assign(socket, metrics: points, monitor_error: nil)
+      {:error, e} -> assign(socket, monitor_error: e, polling: false)
+      _ -> assign(socket, monitor_error: "Respuesta inesperada", polling: false)
+    end
+  end
+  defp monitor(socket), do: assign(socket, polling: false)
+
+  defp loss_polyline(points) do
+    values = Enum.map(points, & &1["loss"])
+    low = Enum.min(values, fn -> 0 end)
+    high = Enum.max(values, fn -> 1 end)
+    span = max(high - low, 0.000001)
+    first = List.first(points)["step"]
+    last = List.last(points)["step"]
+    Enum.map_join(points, " ", fn p ->
+      "#{10 + 580 * (p["step"] - first) / max(last - first, 1)},#{190 - 180 * (p["loss"] - low) / span}"
+    end)
+  end
 
   def render(assigns) do
     ~H"""
@@ -100,6 +149,24 @@ defmodule TrainingStudioWeb.DashboardLive do
         <button :if={@selected["job_id"]} phx-click="ask" phx-value-action="cancel">Cancelar trabajo</button>
         <div :if={@confirm} role="alert"><p>Confirmar <%= @confirm %> para este experimento. El envío consume recursos asignados.</p><button phx-click="confirm">Confirmar</button><button phx-click="dismiss">Volver</button></div>
         <pre :if={@status}><%= Jason.encode!(@status, pretty: true) %></pre>
+        <div :if={@selected["job_id"]}>
+          <h3>Monitor de entrenamiento</h3>
+          <button phx-click="monitor">Actualizar métricas</button>
+          <button phx-click="polling"><%= if @polling, do: "Detener actualización", else: "Actualizar cada 15 s" %></button>
+          <p :if={@monitor_error} role="alert"><%= @monitor_error %> · los datos previos pueden estar desactualizados.</p>
+          <p :if={@metrics == []}>Sin métricas disponibles.</p>
+          <div :if={@metrics != []}>
+            <p>Último paso: <%= List.last(@metrics)["step"] %> · loss: <%= List.last(@metrics)["loss"] %> · perplexity: <%= List.last(@metrics)["perplexity"] || "N/D" %></p>
+            <p>Tokens/s: <%= List.last(@metrics)["tokens_per_second"] %> · tokens/s por GPU asignada: <%= List.last(@metrics)["tokens_per_second_per_gpu"] %></p>
+            <svg viewBox="0 0 600 200" role="img" aria-label="Loss por paso, ventana reciente" style="width:100%;max-height:250px">
+              <polyline points={loss_polyline(@metrics)} fill="none" stroke="#5eead4" stroke-width="2"/>
+            </svg>
+            <p>Ventana reciente · escala automática · no es historial completo.</p>
+          </div>
+          <button phx-click="logs" phx-value-stream="out">Último stdout</button>
+          <button phx-click="logs" phx-value-stream="err">Último stderr</button>
+          <pre :if={@logs}><%= @logs %></pre>
+        </div>
       </section>
     </main>
     """

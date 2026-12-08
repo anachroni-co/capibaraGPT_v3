@@ -67,3 +67,21 @@ class MareNostrumProvider:
     def cancel(self, ref):
         self._check(ref)
         self.slurm.cancel(ref.scheduler_id)
+
+    def logs(self, ref, stream="out"):
+        self._check(ref)
+        if stream not in {"out", "err"}:
+            raise ValueError("Unknown log stream")
+        experiment = self.registry.experiment_for_job(ref.scheduler_id)
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", experiment):
+            raise ValueError("Invalid registered experiment")
+        path = f"{self.profile.experiment_root}/{experiment}/{ref.scheduler_id}.{stream}"
+        # Bound remote output and discard the potentially partial first record.
+        # Missing file is normal before the job begins; other failures propagate.
+        return self.transport.run(["sh", "-c",
+            'if [ ! -e "$1" ]; then exit 0; fi; test -f "$1" && test ! -L "$1" || exit 1; tail -c 262144 -- "$1"',
+            "sh", path])
+
+    def health(self):
+        self.transport.run(["sh", "-c", "command -v sbatch >/dev/null && command -v squeue >/dev/null && command -v sacct >/dev/null"])
+        return {"ssh": "reachable", "slurm_tools": "available"}

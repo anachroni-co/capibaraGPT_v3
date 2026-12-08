@@ -26,3 +26,11 @@ class ExperimentRegistry:
         with closing(sqlite3.connect(self.path)) as db:
             return db.execute("SELECT 1 FROM submissions WHERE job_id=? AND state='SUBMITTED'",
                               (ident,)).fetchone() is not None
+
+    def experiment_for_job(self, ident):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT experiment_id FROM submissions WHERE job_id=? AND state='SUBMITTED'",
+                             (ident,)).fetchone()
+        if row is None:
+            raise ValueError("Unregistered job")
+        return row[0]
