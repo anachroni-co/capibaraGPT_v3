@@ -3,6 +3,8 @@ from dataclasses import asdict, dataclass
 import json
 import re
 from ..compute_provider import JobRef
+from ..accounting import parse_accounting
+from ..checkpoint_inventory import parse_inventory
 from ..remote.slurm_client import SlurmClient, job_id
 
 
@@ -85,3 +87,21 @@ class MareNostrumProvider:
     def health(self):
         self.transport.run(["sh", "-c", "command -v sbatch >/dev/null && command -v squeue >/dev/null && command -v sacct >/dev/null"])
         return {"ssh": "reachable", "slurm_tools": "available"}
+
+    def checkpoints(self, ref):
+        self._check(ref)
+        ident = self.registry.experiment_for_job(ref.scheduler_id)
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", ident):
+            raise ValueError("Invalid registered experiment")
+        root = f"{self.profile.experiment_root}/{ident}/checkpoints"
+        result = self.transport.run(["sh", "-c",
+            'if [ ! -e "$1" ]; then exit 0; fi; test -d "$1" && test ! -L "$1" || exit 1; find "$1" -mindepth 2 -maxdepth 2 -type f -name training_metadata.json -printf "%P\\n" | LC_ALL=C sort -r | head -n 100',
+            "sh", root])
+        return parse_inventory(result)
+
+    def accounting(self, ref):
+        self._check(ref)
+        ident = job_id(ref.scheduler_id)
+        result = self.transport.run(["sacct", "-X", "-j", ident, "--noheader",
+            "--parsable2", "--format=JobIDRaw,ElapsedRaw,AllocTRES,State"])
+        return parse_accounting(result, ident)

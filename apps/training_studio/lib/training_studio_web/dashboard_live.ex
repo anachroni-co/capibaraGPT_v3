@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil)
     {:ok, if(connected?(socket), do: refresh(socket), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -28,7 +28,7 @@ defmodule TrainingStudioWeb.DashboardLive do
         body, fn k, acc -> Map.put(acc, k, String.to_integer(Map.fetch!(params, k))) end)
       body = Map.put(body, "learning_rate", String.to_float(Map.fetch!(params, "learning_rate")))
       case ApiClient.request(:post, "/experiments", body) do
-        {:ok, exp} -> {:noreply, refresh(assign(socket, selected: exp, status: nil, metrics: [], logs: nil, polling: false, notice: "Borrador creado"))}
+        {:ok, exp} -> {:noreply, refresh(assign(socket, selected: exp, status: nil, metrics: [], logs: nil, polling: false, checkpoints: nil, accounting: nil, notice: "Borrador creado"))}
         {:error, e} -> {:noreply, assign(socket, :error, e)}
       end
     rescue
@@ -38,7 +38,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   def handle_event("select", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.experiments, &(&1["id"] == id)) do
       nil -> {:noreply, socket}
-      exp -> {:noreply, assign(socket, selected: exp, status: nil, confirm: nil, metrics: [], logs: nil, polling: false, monitor_error: nil)}
+      exp -> {:noreply, assign(socket, selected: exp, status: nil, confirm: nil, metrics: [], logs: nil, polling: false, monitor_error: nil, checkpoints: nil, accounting: nil)}
     end
   end
   def handle_event("ask", %{"action" => action}, socket) when action in ["submit", "cancel"] do
@@ -78,6 +78,36 @@ defmodule TrainingStudioWeb.DashboardLive do
       {:ok, %{"text" => text}} -> {:noreply, assign(socket, logs: text, monitor_error: nil)}
       {:error, e} -> {:noreply, assign(socket, monitor_error: e)}
       _ -> {:noreply, assign(socket, monitor_error: "Respuesta inesperada")}
+    end
+  end
+  def handle_event("inspect", %{"kind" => kind}, %{assigns: %{selected: %{"id" => id, "job_id" => job}}} = socket)
+      when kind in ["checkpoints", "accounting"] and is_binary(job) do
+    key = if kind == "checkpoints", do: :checkpoints, else: :accounting
+    case ApiClient.request(:get, "/experiments/#{id}/#{kind}") do
+      {:ok, result} -> {:noreply, assign(socket, key, result[kind])}
+      {:error, e} -> {:noreply, assign(socket, :monitor_error, e)}
+    end
+  end
+  def handle_event("compare_toggle", %{"id" => id}, socket) do
+    allowed = Enum.any?(socket.assigns.experiments, &(&1["id"] == id and is_binary(&1["job_id"])))
+    ids = socket.assigns.compare_ids
+    ids = cond do
+      id in ids -> List.delete(ids, id)
+      allowed and length(ids) < 4 -> ids ++ [id]
+      true -> ids
+    end
+    {:noreply, assign(socket, compare_ids: ids, comparison: nil)}
+  end
+  def handle_event("compare", _, socket) do
+    ids = socket.assigns.compare_ids
+    if length(ids) in 2..4 do
+      query = Enum.map_join(ids, "&", &("ids=" <> URI.encode_www_form(&1)))
+      case ApiClient.request(:get, "/comparison?" <> query) do
+        {:ok, result} -> {:noreply, assign(socket, :comparison, result)}
+        {:error, e} -> {:noreply, assign(socket, :error, e)}
+      end
+    else
+      {:noreply, socket}
     end
   end
   def handle_event(_, _, socket), do: {:noreply, socket}
@@ -138,7 +168,9 @@ defmodule TrainingStudioWeb.DashboardLive do
       </section>
       <section><h2>Experimentos recientes</h2>
         <p :if={@experiments == []}>No hay experimentos cargados.</p>
-        <article :for={e <- @experiments}><button phx-click="select" phx-value-id={e["id"]}><%= e["id"] %></button> <%= e["state"] %> · <%= e["specification"]["preset"] %></article>
+        <article :for={e <- @experiments}><button phx-click="select" phx-value-id={e["id"]}><%= e["id"] %></button> <%= e["state"] %> · <%= e["specification"]["preset"] %> <button :if={e["job_id"]} phx-click="compare_toggle" phx-value-id={e["id"]}><%= if e["id"] in @compare_ids, do: "Quitar comparación", else: "Comparar" %></button></article>
+        <button phx-click="compare" disabled={length(@compare_ids) < 2}>Comparar seleccionados (máx. 4)</button>
+        <pre :if={@comparison}><%= Jason.encode!(@comparison, pretty: true) %></pre>
       </section>
       <section :if={@selected}><h2>Detalle del experimento</h2>
         <p><%= @selected["id"] %> · <%= @selected["state"] %></p>
@@ -166,6 +198,12 @@ defmodule TrainingStudioWeb.DashboardLive do
           <button phx-click="logs" phx-value-stream="out">Último stdout</button>
           <button phx-click="logs" phx-value-stream="err">Último stderr</button>
           <pre :if={@logs}><%= @logs %></pre>
+          <h3>Checkpoints y recursos</h3>
+          <button phx-click="inspect" phx-value-kind="checkpoints">Consultar checkpoints</button>
+          <button phx-click="inspect" phx-value-kind="accounting">Consultar consumo SLURM</button>
+          <p>La presencia de metadatos no certifica que un checkpoint sea recuperable.</p>
+          <pre :if={@checkpoints != nil}><%= Jason.encode!(@checkpoints, pretty: true) %></pre>
+          <pre :if={@accounting != nil}><%= Jason.encode!(@accounting, pretty: true) %></pre>
         </div>
       </section>
     </main>

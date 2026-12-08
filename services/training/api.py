@@ -8,6 +8,7 @@ from training.hpc.providers.marenostrum5 import Allocation
 from .authentication import require_token
 from .schemas import ExperimentRequest
 from .metrics_service import parse_metrics
+from .experiment_analysis import summarize
 
 logger = logging.getLogger(__name__)
 
@@ -128,5 +129,40 @@ def create_app(*, token, store, profile, datasets, provider_factory):
             return {"points": points, "snapshot": True, "allocated_gpus": devices}
         except Exception:
             raise HTTPException(503, "Metrics snapshot unavailable") from None
+
+    @app.get("/experiments/{ident}/checkpoints")
+    def checkpoints(ident: str):
+        job = ref(ident)
+        try:
+            return {"checkpoints": provider.checkpoints(job), "restore_verified": False}
+        except Exception:
+            raise HTTPException(503, "Checkpoint inventory unavailable") from None
+
+    @app.get("/experiments/{ident}/accounting")
+    def accounting(ident: str):
+        job = ref(ident)
+        try:
+            return {"accounting": provider.accounting(job)}
+        except Exception:
+            raise HTTPException(503, "Scheduler accounting unavailable") from None
+
+    @app.get("/comparison")
+    def compare(ids: list[str] = Query(..., min_length=2, max_length=4)):
+        if len(set(ids)) != len(ids):
+            raise HTTPException(422, "Select distinct experiments")
+        # Validate all references before any remote I/O.
+        selected = [(get(ident), ref(ident)) for ident in ids]
+        result = []
+        for exp, job in selected:
+            try:
+                points = parse_metrics(provider.logs(job, "out"),
+                                       exp["specification"]["nodes"] * 4)
+                result.append({"id": exp["id"], "specification": exp["specification"],
+                               "summary": summarize(points)})
+            except Exception:
+                result.append({"id": exp["id"], "specification": exp["specification"],
+                               "summary": None, "error": "Metrics unavailable"})
+        return {"experiments": result,
+                "warning": "Recent snapshots only; loss is not directly comparable across different datasets or steps"}
 
     return app
