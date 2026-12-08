@@ -160,11 +160,11 @@ with `HybridModelConfig`). It interleaves two block types; with the default
 configuration even layers are Mamba (SSM) and odd layers are attention:
 
 ```
-Embedding (vocab → hidden, tied with lm_head)
+Embedding (vocab → hidden)
   ├─ FlaxTransformerBlock  RMSNorm → causal RoPE attention → SwiGLU MLP
   ├─ FlaxMambaBlock        conv1d → selective SSM scan → SiLU gate
   └─ … (repeated num_layers times)
-RMSNorm → lm_head (weight-tied)  +  L-MTP heads (look-ahead multi-token)
+RMSNorm → lm_head  +  L-MTP heads (look-ahead multi-token)
 ```
 
 - **Selective scan** (`models/selective_scan.py`): `sequential`,
@@ -172,8 +172,13 @@ RMSNorm → lm_head (weight-tied)  +  L-MTP heads (look-ahead multi-token)
   implementation and a streaming continuation (outputs, states and
   gradients).
 - **Numerical guarantees** covered by regression tests: causal attention,
-  masked recurrence, FP32 normalization and recurrent state, tied
-  embeddings, FP32 L-MTP losses.
+  masked recurrence, FP32 normalization and recurrent state, optional
+  tied embeddings, FP32 L-MTP losses.
+- **Output head**: built from `HybridModelConfig` (the launcher presets),
+  `lm_head` is a separate matrix: the config has no `tie_embeddings` field
+  and `SlimFlaxModel.from_config()` defaults it to `False`. Weight tying is
+  only the default when `SlimFlaxModel` is constructed directly. The
+  parameter counts below include the untied head.
 - **Modular submodels**: `core/modular_model.py` runs registered Flax
   submodels with their own parameters and rejects incompatible ones with an
   explicit warning; `dual_process` is the registered submodel today. See
