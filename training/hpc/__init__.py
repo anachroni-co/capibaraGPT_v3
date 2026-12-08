@@ -41,6 +41,9 @@ from .fsdp_wrapper import (
 
 from .eurohpc_config import (
     EuroHPCConfig,
+    EuroHPCTrainer,
+    DistributedBackend,
+    detect_eurohpc_system,
     EuroHPCSystem,
     create_eurohpc_trainer,
 )
@@ -75,6 +78,9 @@ __all__ = [
     "ShardingStrategy",
     # EuroHPC
     "EuroHPCConfig",
+    "EuroHPCTrainer",
+    "DistributedBackend",
+    "detect_eurohpc_system",
     "EuroHPCSystem",
     "create_eurohpc_trainer",
     # Checkpointing
