@@ -6,6 +6,7 @@ on:
     paths:
       - 'training/hpc/**'
       - 'scripts/train_eurohpc.py'
+      - 'scripts/hpc_jax_smoke.py'
       - 'tests/unit/test_hpc*.py'
       - '.github/workflows/hpc.yml'
   workflow_dispatch:
@@ -23,4 +24,7 @@ jobs:
       - run: pip install pytest
       - run: python -c "from training.hpc import EuroHPCTrainer, DistributedBackend"
       - run: python scripts/train_eurohpc.py --system marenostrum5 --nodes 4 --dry-run
-      - run: python -m pytest tests/unit/test_hpc_module.py tests/unit/test_hpc_control_plane.py -v
+      - run: python -m pytest tests/unit/test_hpc_module.py tests/unit/test_hpc_control_plane.py tests/unit/test_hpc_jax_distributed.py -v
+
+      - run: pip install 'jax[cpu]==0.4.38'
+      - run: JAX_PLATFORMS=cpu XLA_FLAGS=--xla_force_host_platform_device_count=2 python scripts/hpc_jax_smoke.py --platform cpu --expected-local-devices 2
