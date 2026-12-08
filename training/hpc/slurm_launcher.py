@@ -312,7 +312,18 @@ class SlurmLauncher:
             )
 
             if not result.stdout.strip():
-                return {"status": "COMPLETED", "job_id": job_id}
+                accounting = subprocess.run(
+                    ["sacct", "-X", "-j", str(job_id), "--noheader",
+                     "--parsable2", "--format=JobIDRaw,State,ExitCode"],
+                    capture_output=True, text=True, check=True,
+                )
+                for line in accounting.stdout.splitlines():
+                    fields = line.strip().split("|")
+                    if len(fields) >= 3 and fields[0] == str(job_id):
+                        state = fields[1].split()[0].rstrip("+") if fields[1].strip() else "UNKNOWN"
+                        return {"job_id": job_id, "status": state,
+                                "state": state, "exit_code": fields[2]}
+                return {"status": "UNKNOWN", "job_id": job_id}
 
             parts = result.stdout.strip().split("|")
             return {
@@ -325,7 +336,7 @@ class SlurmLauncher:
                 "reason": parts[6] if len(parts) > 6 else "",
             }
 
-        except subprocess.CalledProcessError:
+        except (subprocess.CalledProcessError, FileNotFoundError):
             return {"status": "UNKNOWN", "job_id": job_id}
 
     def cancel(self, job_id: Optional[int] = None) -> bool:
