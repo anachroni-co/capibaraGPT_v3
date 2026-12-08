@@ -1,0 +1,103 @@
+"""Private Training Studio control API. No GPU dependencies required."""
+from dataclasses import asdict
+import logging
+from fastapi import Depends, FastAPI, HTTPException, Query
+from training.hpc.compute_provider import JobRef
+from training.hpc.experiment_config import ExperimentConfig
+from training.hpc.providers.marenostrum5 import Allocation
+from .authentication import require_token
+from .schemas import ExperimentRequest
+
+logger = logging.getLogger(__name__)
+
+
+def create_app(*, token, store, profile, datasets, provider_factory):
+    """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
+    app = FastAPI(title="Capibara Training API", version="0.1.0",
+                  dependencies=[Depends(require_token(token))],
+                  docs_url=None, redoc_url=None, openapi_url=None)
+    catalog = dict(datasets)
+
+    def resolve(ident):
+        spec = ExperimentRequest.model_validate(store.get(ident)["specification"])
+        model = spec.model_dump(exclude={"dataset_id", "nodes", "minutes"})
+        cfg = ExperimentConfig(dataset_dir=catalog[spec.dataset_id],
+            checkpoint_dir=f"{profile.experiment_root}/{ident}/checkpoints", **model)
+        return cfg, Allocation(spec.nodes, spec.minutes)
+
+    provider = provider_factory(resolve)
+
+    def get(ident):
+        try:
+            return store.get(ident)
+        except KeyError:
+            raise HTTPException(404, "Experiment not found") from None
+
+    def ref(ident):
+        exp = get(ident)
+        if not exp["job_id"]:
+            raise HTTPException(409, "No confirmed scheduler job")
+        return JobRef(provider.name, exp["job_id"])
+
+    @app.get("/schema")
+    def schema():
+        return app.openapi()
+
+    @app.get("/clusters")
+    def clusters():
+        return [{"id": provider.name, "max_nodes": profile.max_nodes,
+                 "max_minutes": profile.max_minutes, "devices_per_node": 4}]
+
+    @app.get("/datasets")
+    def dataset_list():
+        return [{"id": ident} for ident in sorted(catalog)]
+
+    @app.post("/experiments", status_code=201)
+    def create(spec: ExperimentRequest):
+        if spec.dataset_id not in catalog:
+            raise HTTPException(422, "Unknown dataset")
+        if spec.nodes > profile.max_nodes or spec.minutes > profile.max_minutes:
+            raise HTTPException(422, "Allocation limit exceeded")
+        if spec.seq_len > {"small": 512, "medium": 1024, "large": 2048}[spec.preset]:
+            raise HTTPException(422, "Sequence length exceeds preset")
+        return store.create(spec.model_dump())
+
+    @app.get("/experiments")
+    def experiments(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+        return store.list(limit, offset)
+
+    @app.get("/experiments/{ident}")
+    def detail(ident: str):
+        return get(ident)
+
+    @app.post("/experiments/{ident}/submit")
+    def submit(ident: str):
+        get(ident)
+        if not store.claim(ident):
+            raise HTTPException(409, "Already submitted or requires reconciliation")
+        try:
+            job = provider.submit(ident)
+            store.submitted(ident, job.scheduler_id)
+        except Exception:
+            logger.exception("Submission requires reconciliation: %s", ident)
+            raise HTTPException(503, "Submission not confirmed; operator reconciliation required") from None
+        return get(ident)
+
+    @app.get("/experiments/{ident}/status")
+    def status(ident: str):
+        job = ref(ident)
+        try:
+            return asdict(provider.status(job))
+        except Exception:
+            raise HTTPException(503, "Scheduler unavailable") from None
+
+    @app.post("/experiments/{ident}/cancel", status_code=202)
+    def cancel(ident: str):
+        job = ref(ident)
+        try:
+            provider.cancel(job)
+        except Exception:
+            raise HTTPException(503, "Cancellation not confirmed") from None
+        return {"job_id": job.scheduler_id, "cancellation_requested": True}
+
+    return app

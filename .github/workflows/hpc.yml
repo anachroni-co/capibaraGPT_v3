@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - 'training/hpc/**'
+      - 'services/training/**'
+      - 'requirements-training-api.txt'
       - 'scripts/train_eurohpc.py'
       - 'scripts/hpc_jax_smoke.py'
       - 'scripts/train_jax_hpc.py'
@@ -35,3 +37,6 @@ jobs:
 
       - run: bash -n scripts/slurm/train_marenostrum5.sh
       - run: python scripts/train_jax_hpc.py --help
+
+      - run: pip install -r requirements-training-api.txt
+      - run: python -m pytest tests/unit/test_hpc_training_api.py -v
