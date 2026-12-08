@@ -1,0 +1,27 @@
+name: Training Studio Phoenix
+on:
+  push:
+    branches: ['feat/training-studio-hpc']
+    paths: ['apps/training_studio/**', '.github/workflows/training-studio.yml']
+  pull_request:
+    paths: ['apps/training_studio/**', '.github/workflows/training-studio.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/training_studio
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '27'
+          elixir-version: '1.17'
+      - run: mix local.hex --force
+      - run: mix local.rebar --force
+      - run: mix deps.get
+      - run: mix compile
+      - run: mix test
