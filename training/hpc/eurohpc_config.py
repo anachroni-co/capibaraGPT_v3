@@ -239,6 +239,7 @@ class EuroHPCConfig:
             learning_rate=self.learning_rate,
             use_cpu_offload=self.cpu_offload,
             use_nvme_offload=self.nvme_offload,
+            requested_zero_stage=self.zero_stage,
         )
 
     def get_fsdp_config(self) -> FSDPConfig:

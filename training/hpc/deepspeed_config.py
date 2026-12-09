@@ -347,6 +347,7 @@ def create_deepspeed_config(
     learning_rate: float = 1e-4,
     use_cpu_offload: bool = False,
     use_nvme_offload: bool = False,
+    requested_zero_stage: Optional[int] = None,
 ) -> DeepSpeedConfig:
     """
     Create optimized DeepSpeed configuration for a given model size.
@@ -403,6 +404,16 @@ def create_deepspeed_config(
         zero_stage = ZeROStage.STAGE_1
         offload_opt = OffloadDevice.NONE
         offload_param = OffloadDevice.NONE
+
+    if requested_zero_stage is not None:
+        if type(requested_zero_stage) is not int or requested_zero_stage not in (1, 2, 3):
+            raise ValueError("ZeRO stage must be 1, 2 or 3")
+        zero_stage = ZeROStage(requested_zero_stage)
+        if use_nvme_offload and zero_stage != ZeROStage.STAGE_3:
+            raise ValueError("NVMe parameter offload requires ZeRO Stage 3")
+        offload_opt = (OffloadDevice.NVME if use_nvme_offload else
+                       OffloadDevice.CPU if use_cpu_offload else OffloadDevice.NONE)
+        offload_param = offload_opt if zero_stage == ZeROStage.STAGE_3 else OffloadDevice.NONE
 
     logger.info(f"Creating DeepSpeed config for {model_size}: ZeRO Stage {zero_stage.value}, "
                 f"batch_size={train_batch_size}, offload_opt={offload_opt.value}")
