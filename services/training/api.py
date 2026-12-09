@@ -89,7 +89,11 @@ def create_app(*, token, store, profile, datasets, provider_factory):
     def status(ident: str):
         job = ref(ident)
         try:
-            return asdict(provider.status(job))
+            observed = provider.status(job)
+            if observed.ref != job:
+                raise ValueError('Scheduler returned a mismatched job')
+            store.observe(ident, job.scheduler_id, observed.state.value)
+            return asdict(observed)
         except Exception:
             raise HTTPException(503, "Scheduler unavailable") from None
 
@@ -164,6 +168,11 @@ def create_app(*, token, store, profile, datasets, provider_factory):
                                "summary": None, "error": "Metrics unavailable"})
         return {"experiments": result,
                 "warning": "Recent snapshots only; loss is not directly comparable across different datasets or steps"}
+
+    @app.get("/experiments/{ident}/attempts")
+    def attempts(ident: str):
+        get(ident)
+        return {"attempts": store.attempts(ident), "remote_resume_enabled": False}
 
     @app.get("/experiments/{ident}/history")
     def history(ident: str):
