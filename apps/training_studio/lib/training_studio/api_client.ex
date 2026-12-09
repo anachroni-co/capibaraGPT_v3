@@ -7,6 +7,7 @@ defmodule TrainingStudio.ApiClient do
       headers: [{"authorization", "Bearer " <> token}], retry: false,
       redirect: false, receive_timeout: 45_000]
     opts = if is_nil(body), do: opts, else: Keyword.put(opts, :json, body)
+    opts = Keyword.merge(opts, Application.get_env(:training_studio, :api_request_options, []))
     case Req.request(opts) do
       {:ok, %{status: status, body: result}} when status in 200..299 -> {:ok, result}
       {:ok, %{status: status}} -> {:error, "API HTTP #{status}; refresh before retrying"}

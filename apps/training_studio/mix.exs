@@ -10,6 +10,6 @@ defmodule TrainingStudio.MixProject do
   defp deps do
     [{:phoenix, "~> 1.7.21"}, {:phoenix_live_view, "~> 1.0.17"},
      {:phoenix_html, "~> 4.2"}, {:plug_cowboy, "~> 2.7"},
-     {:jason, "~> 1.4"}, {:req, "~> 0.5.0"}]
+     {:jason, "~> 1.4"}, {:req, "~> 0.5.0"}, {:floki, "~> 0.36", only: :test}]
   end
 end
