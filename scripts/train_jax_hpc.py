@@ -62,6 +62,18 @@ def run(cfg, resume, topology, mesh):
     gathered = np.asarray(multihost_utils.process_allgather(digest)).reshape(-1, 32)
     if not np.all(gathered == digest):
         raise RuntimeError("Dataset differs across nodes")
+    # Each rank observes its actual environment, then checks matching provenance.
+    from training.hpc.runtime_provenance import collect_runtime, digest as provenance_digest, emit_runtime
+    provenance = collect_runtime(repo=Path(__file__).resolve().parents[1], cfg=cfg,
+        dataset_sha256=dataset.fingerprint, model_config=repr(model_cfg),
+        process_count=topology.process_count, local_devices=jax.local_device_count(),
+        global_devices=jax.device_count(), device_kinds=[d.device_kind for d in jax.devices()])
+    observed = np.frombuffer(bytes.fromhex(provenance_digest(provenance)), dtype=np.uint8)
+    all_observed = np.asarray(multihost_utils.process_allgather(observed)).reshape(-1,32)
+    if not np.all(all_observed == observed):
+        raise RuntimeError("Runtime provenance differs across nodes")
+    if topology.process_index == 0:
+        emit_runtime(provenance,sys.stdout)
     rep = NamedSharding(mesh, P())
     base_key = jax.random.PRNGKey(cfg.seed)
 
