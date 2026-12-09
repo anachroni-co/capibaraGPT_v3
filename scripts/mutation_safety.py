@@ -38,6 +38,9 @@ MUTANTS = [
     ("requeue-parent", "training/hpc/remote/slurm_client.py",
      'fields.get("Requeue") != "0" or ', "",
      "tests/unit/test_hpc_recovery_dispatch.py"),
+    ("accounting-disagreement", "training/hpc/remote/slurm_client.py",
+     "if observed.state != state or observed.exit_code is None:", "if False:",
+     "tests/unit/test_hpc_recovery_dispatch.py"),
 ]
 
 
@@ -48,6 +51,7 @@ def run_tests(root, test, report):
                              "--junitxml="+str(report)],
                             cwd=root,env=env,capture_output=True,text=True,timeout=90)
     if not report.exists():
+        print(result.stdout[-4000:], result.stderr[-4000:], flush=True)
         return "error"
     xml = ET.parse(report)
     cases = xml.findall(".//testcase")
@@ -55,6 +59,7 @@ def run_tests(root, test, report):
         return "passed"
     if result.returncode == 1 and any(c.find("failure") is not None for c in cases) and not any(c.find("error") is not None for c in cases):
         return "failed"
+    print(result.stdout[-4000:], result.stderr[-4000:], flush=True)
     return "error"
 
 

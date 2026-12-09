@@ -70,3 +70,23 @@ def test_controller_requires_accounting_agreement():
     transport = Mock()
     transport.run.side_effect = ["JobId=42 JobState=TIMEOUT Requeue=0", "", "42|TIMEOUT|0:0"]
     assert SlurmClient(transport).recovery_parent(JobRef("marenostrum5","42")).state == JobState.TIMEOUT
+
+
+@pytest.mark.parametrize("requeue", ["1", "2", "unknown", None])
+def test_requeue_rejected_even_with_matching_terminal_accounting(requeue):
+    transport = Mock()
+    record = "JobId=42 JobState=TIMEOUT"
+    if requeue is not None:
+        record += f" Requeue={requeue}"
+    # All other evidence is valid, so only the requeue gate can reject this.
+    transport.run.side_effect = [record, "", "42|TIMEOUT|0:0"]
+    with pytest.raises(ValueError, match="non-requeueable"):
+        SlurmClient(transport).recovery_parent(JobRef("marenostrum5","42"))
+    transport.run.assert_called_once_with(["scontrol","show","job","-o","42"])
+
+
+def test_disagreement_between_controller_and_accounting():
+    transport = Mock()
+    transport.run.side_effect = ["JobId=42 JobState=TIMEOUT Requeue=0", "", "42|COMPLETED|0:0"]
+    with pytest.raises(ValueError, match="do not agree"):
+        SlurmClient(transport).recovery_parent(JobRef("marenostrum5","42"))
