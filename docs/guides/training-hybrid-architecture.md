@@ -49,3 +49,30 @@ authenticated and bound to loopback; verify native packaging per OS.
 5. Resumable dataset transfer and verified manifests (direct staging when allowed).
 6. Tauri desktop, Codespaces devcontainer, offline sync, signed installers.
 7. Model registry/dashboard and real MN5/TPU validation.
+
+## Storage ownership and duplicate prevention
+SQLite on the desktop is the operational authority for its owned experiments,
+not a replica of GitHub. FastAPI is the sole database writer. Existing two
+journals must be migrated deliberately into one local database; merely using
+one filename does not make their separate transactions atomic.
+Codespaces is a client of the authoritative controller (or read-only when
+unreachable), not a second scheduler. A server deployment may own a distinct
+allocation, but must never independently spend the same budget.
+
+GitHub stores code, selected scientific manifests and compact results; no
+SQLite dumps, datasets, raw logs or checkpoint payloads. Each dataset version
+and checkpoint has one canonical physical owner (local filesystem, GPFS or
+GCS). Other environments hold references/digests, not permanent replicas.
+Temporary verified staging is allowed only when needed by a selected compute
+provider; retention, cleanup, backups and recovery are explicit policies.
+Do not delete an authoritative copy before verifying a migration.
+
+A processing identity hashes input content, operation, implementation revision
+and canonical parameters, independently of execution location. A durable
+claim on the authoritative SQLite controller prevents parallel duplicate
+processing. An unresolved claim blocks automatic fallback or rerun; explicit
+reconciliation is required. A completed claim references the output digest.
+The processing_ledger module is an internal foundation only: CPU workers,
+remote dispatch, artifact location catalog and cross-controller ownership
+enforcement are not wired yet. Intentional independent scientific replicates
+must carry distinct parameters or replicate identifiers.
