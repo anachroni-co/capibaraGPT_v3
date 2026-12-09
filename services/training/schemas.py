@@ -17,3 +17,8 @@ class ExperimentRequest(BaseModel):
     precision: Literal["bf16", "fp32"] = "bf16"
     nodes: int = Field(default=1, ge=1)
     minutes: int = Field(default=30, ge=1)
+
+
+class RecoveryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    checkpoint_step: int = Field(ge=1, lt=10**12)

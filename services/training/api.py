@@ -6,14 +6,14 @@ from training.hpc.compute_provider import JobRef
 from training.hpc.experiment_config import ExperimentConfig
 from training.hpc.providers.marenostrum5 import Allocation
 from .authentication import require_token
-from .schemas import ExperimentRequest
+from .schemas import ExperimentRequest, RecoveryRequest
 from .metrics_service import parse_metrics
 from .experiment_analysis import summarize
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -36,10 +36,11 @@ def create_app(*, token, store, profile, datasets, provider_factory):
             raise HTTPException(404, "Experiment not found") from None
 
     def ref(ident):
-        exp = get(ident)
-        if not exp["job_id"]:
-            raise HTTPException(409, "No confirmed scheduler job")
-        return JobRef(provider.name, exp["job_id"])
+        get(ident)
+        attempts = store.attempts(ident)
+        if not attempts or not attempts[-1]["job_id"]:
+            raise HTTPException(409, "No confirmed scheduler job for latest attempt")
+        return JobRef(provider.name, attempts[-1]["job_id"])
 
     @app.get("/schema")
     def schema():
@@ -172,7 +173,47 @@ def create_app(*, token, store, profile, datasets, provider_factory):
     @app.get("/experiments/{ident}/attempts")
     def attempts(ident: str):
         get(ident)
-        return {"attempts": store.attempts(ident), "remote_resume_enabled": False}
+        return {"attempts": store.attempts(ident), "remote_resume_enabled": enable_remote_resume}
+
+    @app.post("/experiments/{ident}/recover")
+    def recover(ident: str, request: RecoveryRequest):
+        get(ident)
+        if not enable_remote_resume:
+            raise HTTPException(409, "Remote recovery disabled by deployment")
+        try:
+            store.claim_recovery(ident, request.checkpoint_step)
+        except ValueError:
+            raise HTTPException(409, "Recovery not eligible or already claimed") from None
+        try:
+            job = provider.submit_recovery(ident, request.checkpoint_step)
+            if job.provider != provider.name:
+                raise ValueError("Unexpected provider")
+            store.recovery_submitted(ident, job.scheduler_id)
+        except Exception:
+            logger.exception("Recovery requires reconciliation: %s", ident)
+            raise HTTPException(503, "Recovery not confirmed; reconciliation required") from None
+        return {"attempts": store.attempts(ident)}
+
+    @app.post("/experiments/{ident}/recover/reconcile")
+    def reconcile_recovery(ident: str):
+        get(ident)
+        attempts = store.attempts(ident)
+        if not attempts or attempts[-1]["number"] != 2:
+            raise HTTPException(409, "No recovery attempt")
+        if attempts[-1]["job_id"]:
+            return {"attempts": attempts}
+        if attempts[-1]["state"] != "SUBMITTING":
+            raise HTTPException(409, "No pending recovery")
+        try:
+            job = provider.reconcile_recovery(ident, 2)
+            if job is None or job.provider != provider.name:
+                raise HTTPException(409, "No durable receipt; manual reconciliation required")
+            store.recovery_submitted(ident, job.scheduler_id)
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(503, "Recovery reconciliation unavailable") from None
+        return {"attempts": store.attempts(ident)}
 
     @app.get("/experiments/{ident}/history")
     def history(ident: str):

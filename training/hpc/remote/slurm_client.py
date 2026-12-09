@@ -65,7 +65,7 @@ class SlurmClient:
         if len(rows) != 1:
             raise ValueError("Ambiguous parent job")
         fields = {}
-        for match in re.finditer(r"(?:^|\\s)(JobId|JobState|Requeue)=([^\\s]+)", rows[0]):
+        for match in re.finditer(r"(?:^|\s)(JobId|JobState|Requeue)=([^\s]+)", rows[0]):
             if match.group(1) in fields:
                 raise ValueError("Ambiguous controller fields")
             fields[match.group(1)] = match.group(2)

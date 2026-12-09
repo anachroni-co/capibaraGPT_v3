@@ -76,6 +76,8 @@ class ExperimentRegistry:
         with closing(sqlite3.connect(self.path)) as db:
             row = db.execute("SELECT experiment_id FROM submissions WHERE job_id=? AND state='SUBMITTED'",
                              (ident,)).fetchone()
+            if row is None:
+                row = db.execute("SELECT experiment_id FROM recovery_receipts WHERE job_id=?", (ident,)).fetchone()
         if row is None:
             raise ValueError("Unregistered job")
         return row[0]

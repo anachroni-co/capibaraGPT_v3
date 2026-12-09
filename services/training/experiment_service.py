@@ -111,3 +111,33 @@ class ExperimentStore:
                 VALUES (?,?,?,'PREPARED',?,?)""",
                 (ident,number,row[1],parent_number,checkpoint_step))
         return number
+
+    def claim_recovery(self, ident, checkpoint_step):
+        """Atomically create and claim the sole supported successor."""
+        if type(checkpoint_step) is not int or checkpoint_step < 1:
+            raise ValueError("Invalid checkpoint")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT number,specification,state,job_id FROM attempts
+                WHERE experiment_id=? ORDER BY number DESC LIMIT 1""", (ident,)).fetchone()
+            if row is None or row[0] != 1 or not row[3] or row[2] not in (
+                    "FAILED","CANCELLED","TIMEOUT","PREEMPTED"):
+                raise ValueError("First attempt must be confirmed interrupted")
+            if checkpoint_step >= json.loads(row[1])["max_steps"]:
+                raise ValueError("Checkpoint exceeds target")
+            db.execute("""INSERT INTO attempts
+                (experiment_id,number,specification,state,parent_number,checkpoint_step)
+                VALUES (?,2,?,'SUBMITTING',1,?)""", (ident,row[1],checkpoint_step))
+
+    def recovery_submitted(self, ident, job_id):
+        """Persist receipt idempotently; keep original experiment receipt immutable."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT state,job_id FROM attempts WHERE experiment_id=? AND number=2",
+                             (ident,)).fetchone()
+            if row and row[1] == job_id:
+                return
+            if row != ("SUBMITTING", None):
+                raise ValueError("Conflicting recovery receipt")
+            db.execute("UPDATE attempts SET state='SUBMITTED',job_id=? WHERE experiment_id=? AND number=2",
+                       (job_id,ident))
