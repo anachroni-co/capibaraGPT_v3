@@ -9,6 +9,7 @@ from .authentication import require_token
 from .schemas import ExperimentRequest, RecoveryRequest
 from .metrics_service import parse_metrics
 from .experiment_analysis import summarize
+from .registry_export import export_manifest
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +215,14 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         except Exception:
             raise HTTPException(503, "Recovery reconciliation unavailable") from None
         return {"attempts": store.attempts(ident)}
+
+    @app.get("/experiments/{ident}/registry-export")
+    def registry_export(ident: str):
+        exp = get(ident)
+        try:
+            return export_manifest(exp, store.attempts(ident), provider.name)
+        except ValueError:
+            raise HTTPException(409, "Experiment cannot be exported with registry schema v1") from None
 
     @app.get("/experiments/{ident}/history")
     def history(ident: str):
