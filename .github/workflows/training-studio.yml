@@ -2,7 +2,7 @@ name: Training Studio Phoenix
 on:
   push:
     branches: ['feat/training-studio-hpc']
-    paths: ['apps/training_studio/**', '.github/workflows/training-studio.yml']
+    # Run both CI suites on every development-branch push.
   pull_request:
     paths: ['apps/training_studio/**', '.github/workflows/training-studio.yml']
   workflow_dispatch:
