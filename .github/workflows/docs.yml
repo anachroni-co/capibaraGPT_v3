@@ -1,4 +1,10 @@
 name: Deploy docs to GitHub Pages
+# Compila la documentación con Zensical y publica site/ en la rama gh-pages.
+# Sin acciones de Pages (upload-pages-artifact/deploy-pages): la política de la
+# empresa no las permite y el workflow terminaba en startup_failure. Todo son
+# comandos de shell. Requiere Settings → Pages → Source = "Deploy from a
+# branch", rama gh-pages, carpeta / (root).
+# En los pull requests solo compila, para comprobar que el build funciona.
 
 on:
   push:
@@ -6,46 +12,64 @@ on:
     paths:
       - "docs/**"
       - "mkdocs.yml"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "mkdocs.yml"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
-  group: "pages"
+  group: docs-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  build-deploy:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Descargar el código
+        run: |
+          git init -q src
+          cd src
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth=1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
+      - name: Compilar la documentación
+        working-directory: src
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q zensical
+          .venv/bin/zensical build --clean
 
-      - name: Install Zensical
-        run: pip install zensical
-
-      - name: Build docs
-        run: zensical build --clean
-
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        with:
-          path: site
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Publicar en gh-pages
+        if: github.event_name != 'pull_request'
+        run: |
+          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$REMOTE" gh-pages >/dev/null; then
+            git clone -q --depth=1 --branch gh-pages "$REMOTE" site
+            cd site
+            git rm -rqf --ignore-unmatch .
+          else
+            git init -q site
+            cd site
+            git checkout -q --orphan gh-pages
+            git remote add origin "$REMOTE"
+          fi
+          cp -r ../src/site/. .
+          touch .nojekyll
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Sin cambios que publicar."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Docs: ${GITHUB_SHA::7}" -m "Built from capibaraGPT_v3 ${GITHUB_SHA}."
+          git push -q origin HEAD:gh-pages
