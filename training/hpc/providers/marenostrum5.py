@@ -18,12 +18,13 @@ class Allocation:
 class MareNostrumProvider:
     name = "marenostrum5"
 
-    def __init__(self, profile, transport, registry, experiments):
+    def __init__(self, profile, transport, registry, experiments, atomic_journal=None):
         self.profile = profile
         self.transport = transport
         self.registry = registry
         self.experiments = experiments  # trusted server-side resolver
         self.slurm = SlurmClient(transport)
+        self.atomic_journal = atomic_journal
 
     def submit(self, experiment_id):
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", experiment_id):
@@ -40,10 +41,16 @@ class MareNostrumProvider:
         # The checkpoint location is controlled by deployment, not by the browser.
         if cfg.restore_checkpoint is not None or cfg.checkpoint_dir != f"{root}/checkpoints":
             raise ValueError("Checkpoint directory must match experiment root")
-        self.registry.reserve(experiment_id, allocation.nodes * 4 * allocation.minutes, p.total_gpu_minutes)
+        if self.atomic_journal is not None:
+            self.atomic_journal.claim_initial(experiment_id, allocation.nodes * 4 * allocation.minutes, p.total_gpu_minutes)
+        else:
+            self.registry.reserve(experiment_id, allocation.nodes * 4 * allocation.minutes, p.total_gpu_minutes)
         # Any failure leaves SUBMITTING for explicit reconciliation; no automatic retry.
         ident = self._stage_and_submit(experiment_id, root, cfg, allocation)
-        self.registry.record(experiment_id, ident)
+        if self.atomic_journal is not None:
+            self.atomic_journal.confirm_initial(experiment_id, ident)
+        else:
+            self.registry.record(experiment_id, ident)
         return JobRef(self.name, ident)
 
     def _stage_and_submit(self, label, root, cfg, allocation):
@@ -85,12 +92,18 @@ class MareNostrumProvider:
             "sh", source])
         if marker != "ready":
             raise ValueError("Pinned checkpoint unavailable")
-        self.registry.reserve_recovery(plan, self.profile.total_gpu_minutes)
+        if self.atomic_journal is not None:
+            self.atomic_journal.claim_recovery(plan, self.profile.total_gpu_minutes)
+        else:
+            self.registry.reserve_recovery(plan, self.profile.total_gpu_minutes)
         # Recheck just before staging; reservations are retained on uncertainty.
         self.slurm.recovery_parent(ref)
         root = f"{self.profile.experiment_root}/{experiment_id}/attempt-000002"
         ident = self._stage_and_submit(f"{experiment_id}-a2", root, plan.configuration, allocation)
-        self.registry.record_recovery(experiment_id, 2, ident)
+        if self.atomic_journal is not None:
+            self.atomic_journal.confirm_recovery(experiment_id, ident)
+        else:
+            self.registry.record_recovery(experiment_id, 2, ident)
         return JobRef(self.name, ident)
 
     def reconcile_recovery(self, experiment_id, attempt):

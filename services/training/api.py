@@ -14,7 +14,7 @@ from .registry_export import export_manifest
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -77,12 +77,15 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
     @app.post("/experiments/{ident}/submit")
     def submit(ident: str):
         get(ident)
-        if not store.claim(ident):
+        if not atomic_submissions and not store.claim(ident):
             raise HTTPException(409, "Already submitted or requires reconciliation")
         try:
             job = provider.submit(ident)
-            store.submitted(ident, job.scheduler_id)
+            if not atomic_submissions:
+                store.submitted(ident, job.scheduler_id)
         except Exception:
+            if atomic_submissions and get(ident)["state"] == "DRAFT":
+                raise HTTPException(409, "Submission rejected before reservation") from None
             logger.exception("Submission requires reconciliation: %s", ident)
             raise HTTPException(503, "Submission not confirmed; operator reconciliation required") from None
         return get(ident)
@@ -182,15 +185,19 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         if not enable_remote_resume:
             raise HTTPException(409, "Remote recovery disabled by deployment")
         try:
-            store.claim_recovery(ident, request.checkpoint_step)
+            if not atomic_submissions:
+                store.claim_recovery(ident, request.checkpoint_step)
         except ValueError:
             raise HTTPException(409, "Recovery not eligible or already claimed") from None
         try:
             job = provider.submit_recovery(ident, request.checkpoint_step)
             if job.provider != provider.name:
                 raise ValueError("Unexpected provider")
-            store.recovery_submitted(ident, job.scheduler_id)
+            if not atomic_submissions:
+                store.recovery_submitted(ident, job.scheduler_id)
         except Exception:
+            if atomic_submissions and len(store.attempts(ident)) < 2:
+                raise HTTPException(409, "Recovery rejected before reservation") from None
             logger.exception("Recovery requires reconciliation: %s", ident)
             raise HTTPException(503, "Recovery not confirmed; reconciliation required") from None
         return {"attempts": store.attempts(ident)}

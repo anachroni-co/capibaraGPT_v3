@@ -41,6 +41,9 @@ MUTANTS = [
     ("accounting-disagreement", "training/hpc/remote/slurm_client.py",
      "if observed.state != state or observed.exit_code is None:", "if False:",
      "tests/unit/test_hpc_recovery_dispatch.py"),
+    ("atomic-reservation", "services/training/atomic_journal.py",
+     "self.registry.reserve_in_transaction(db, ident, gpu_minutes, budget)", "pass",
+     "tests/unit/test_hpc_atomic_journal.py"),
 ]
 
 
