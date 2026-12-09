@@ -6,6 +6,7 @@ from training.hpc.experiment_registry import ExperimentRegistry
 from .experiment_service import ExperimentStore
 from .processing_ledger import ProcessingLedger
 from .artifact_catalog import ArtifactCatalog
+from .sync_outbox import SyncOutbox
 
 
 def open_local_database(path):
@@ -17,6 +18,7 @@ def open_local_database(path):
         db.execute("""CREATE TABLE IF NOT EXISTS studio_schema_versions (
             version INTEGER PRIMARY KEY)""")
         db.execute("INSERT OR IGNORE INTO studio_schema_versions VALUES (1)")
+    SyncOutbox(path)
     return (ExperimentStore(path), ExperimentRegistry(path),
             ProcessingLedger(path), ArtifactCatalog(path))
 
