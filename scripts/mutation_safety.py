@@ -47,6 +47,9 @@ MUTANTS = [
     ("runtime-evidence-tampering", "services/training/runtime_evidence.py",
      'if digest(record)!=obj["sha256"]:', "if False:",
      "tests/unit/test_hpc_runtime_evidence.py"),
+    ("snapshot-job-binding", "services/training/registry_versions.py",
+     "if jobs.get(o.attempt)!=o.job_id:", "if False:",
+     "tests/unit/test_hpc_registry_v2.py"),
 ]
 
 

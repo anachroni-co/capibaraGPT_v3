@@ -11,11 +11,12 @@ from .metrics_service import parse_metrics
 from .experiment_analysis import summarize
 from .registry_export import export_manifest
 from .runtime_evidence import RuntimeEvidenceStore
+from .registry_export_v2 import export_v2, collect_attempt
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -256,6 +257,32 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
             return export_manifest(exp, store.attempts(ident), provider.name)
         except ValueError:
             raise HTTPException(409, "Experiment cannot be exported with registry schema v1") from None
+
+    def snapshot_v2(ident):
+        exp=get(ident)
+        attempts=store.attempts(ident)
+        evidence={r["attempt"]:r for r in runtime_evidence.list(ident)} if runtime_evidence else {}
+        observations=[]
+        for a in attempts:
+            if a["job_id"]:
+                observations.append(collect_attempt(provider,JobRef(provider.name,a["job_id"]),
+                    a["number"],exp["specification"]["nodes"]*4,evidence.get(a["number"])))
+        try:
+            return export_v2(exp,attempts,provider.name,observations)
+        except ValueError:
+            raise HTTPException(409,"Scientific snapshot rejected") from None
+
+    @app.get("/experiments/{ident}/registry-export-v2")
+    def registry_export_v2(ident: str):
+        return snapshot_v2(ident)
+
+    @app.post("/experiments/{ident}/registry-queue-v2")
+    def registry_queue_v2(ident: str):
+        if sync_outbox is None:
+            raise HTTPException(409,"Publication queue disabled")
+        envelope=snapshot_v2(ident)
+        key=sync_outbox.enqueue(envelope)
+        return {"sha256":key,"publication":sync_outbox.status(key)}
 
     @app.get("/experiments/{ident}/history")
     def history(ident: str):

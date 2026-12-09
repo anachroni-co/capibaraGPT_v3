@@ -4,7 +4,7 @@ import hashlib
 import re
 import httpx
 from .registry_export import canonical_bytes
-from .registry_schema import Manifest
+from .registry_versions import validate_manifest, manifest_data
 
 
 class GitHubRegistry:
@@ -46,8 +46,8 @@ class GitHubRegistry:
         return commit
 
     def publish(self,item,*,allow_create):
-        manifest = Manifest.model_validate(item["manifest"])
-        raw = canonical_bytes(manifest.model_dump(mode="json"))
+        manifest = validate_manifest(item["manifest"])
+        raw = canonical_bytes(manifest_data(manifest))
         digest = hashlib.sha256(raw).hexdigest()
         if digest != item["sha256"] or manifest.experiment_id != item["experiment_id"]:
             raise ValueError("Publication identity mismatch")

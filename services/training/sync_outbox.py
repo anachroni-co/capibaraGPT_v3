@@ -4,7 +4,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
-from .registry_schema import Manifest
+from .registry_versions import validate_manifest, manifest_data
 from .registry_export import canonical_bytes
 
 
@@ -20,8 +20,8 @@ class SyncOutbox:
     def enqueue(self, envelope):
         if set(envelope) != {"manifest","sha256"}:
             raise ValueError("Unexpected publication fields")
-        manifest = Manifest.model_validate(envelope["manifest"])
-        data = canonical_bytes(manifest.model_dump(mode="json"))
+        manifest = validate_manifest(envelope["manifest"])
+        data = canonical_bytes(manifest_data(manifest))
         digest = hashlib.sha256(data).hexdigest()
         if digest != envelope["sha256"]:
             raise ValueError("Manifest integrity mismatch")
