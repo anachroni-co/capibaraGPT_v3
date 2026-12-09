@@ -144,6 +144,14 @@ class MareNostrumProvider:
             'if [ ! -e "$1" ]; then exit 0; fi; test -f "$1" && test ! -L "$1" || exit 1; tail -c 262144 -- "$1"',
             "sh", path])
 
+    def runtime_provenance(self, ref):
+        self._check(ref)
+        path = f"{self._job_root(ref)}/{ref.scheduler_id}.out"
+        # Bounded initial log window, not a tail that loses startup evidence.
+        return self.transport.run(["sh","-c",
+            'if [ ! -e "$1" ]; then exit 0; fi; test -f "$1" && test ! -L "$1" || exit 1; head -c 262144 -- "$1"',
+            "sh",path])
+
     def health(self):
         self.transport.run(["sh", "-c", "command -v sbatch >/dev/null && command -v squeue >/dev/null && command -v sacct >/dev/null"])
         return {"ssh": "reachable", "slurm_tools": "available"}

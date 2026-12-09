@@ -8,6 +8,7 @@ from training.hpc.remote.ssh_client import SSHClient
 from .local_database import configured_database
 from .api import create_app
 from .atomic_journal import AtomicJournal
+from .runtime_evidence import RuntimeEvidenceStore
 
 
 def app_factory():
@@ -20,6 +21,6 @@ def app_factory():
     return create_app(token=os.environ["CAPIBARA_TRAINING_TOKEN"],
         store=store, profile=profile,
         datasets=cfg["datasets"],
-        atomic_submissions=True,
+        atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
         provider_factory=lambda resolve: MareNostrumProvider(profile, transport, registry, resolve,
             atomic_journal=AtomicJournal(store, registry)))

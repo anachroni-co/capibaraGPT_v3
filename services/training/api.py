@@ -10,11 +10,12 @@ from .schemas import ExperimentRequest, RecoveryRequest
 from .metrics_service import parse_metrics
 from .experiment_analysis import summarize
 from .registry_export import export_manifest
+from .runtime_evidence import RuntimeEvidenceStore
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -222,6 +223,31 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         except Exception:
             raise HTTPException(503, "Recovery reconciliation unavailable") from None
         return {"attempts": store.attempts(ident)}
+
+    @app.post("/experiments/{ident}/attempts/{number}/runtime-evidence")
+    def ingest_runtime(ident: str, number: int):
+        get(ident)
+        if runtime_evidence is None:
+            raise HTTPException(409, "Runtime evidence disabled")
+        selected = next((a for a in store.attempts(ident) if a["number"] == number), None)
+        if not selected or not selected["job_id"]:
+            raise HTTPException(409, "No confirmed attempt")
+        job = JobRef(provider.name, selected["job_id"])
+        try:
+            text = provider.runtime_provenance(job)
+            result = runtime_evidence.ingest(ident, number, job.scheduler_id, text)
+        except ValueError:
+            raise HTTPException(409, "Runtime evidence rejected") from None
+        except Exception:
+            raise HTTPException(503, "Runtime evidence unavailable") from None
+        return {"evidence":result}
+
+    @app.get("/experiments/{ident}/runtime-evidence")
+    def list_runtime(ident: str):
+        get(ident)
+        if runtime_evidence is None:
+            raise HTTPException(409, "Runtime evidence disabled")
+        return {"observations":runtime_evidence.list(ident)}
 
     @app.get("/experiments/{ident}/registry-export")
     def registry_export(ident: str):

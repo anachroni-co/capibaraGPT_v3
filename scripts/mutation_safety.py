@@ -44,6 +44,9 @@ MUTANTS = [
     ("atomic-reservation", "services/training/atomic_journal.py",
      "self.registry.reserve_in_transaction(db, ident, gpu_minutes, budget)", "pass",
      "tests/unit/test_hpc_atomic_journal.py"),
+    ("runtime-evidence-tampering", "services/training/runtime_evidence.py",
+     'if digest(record)!=obj["sha256"]:', "if False:",
+     "tests/unit/test_hpc_runtime_evidence.py"),
 ]
 
 
