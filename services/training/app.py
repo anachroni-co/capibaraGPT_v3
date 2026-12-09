@@ -3,10 +3,9 @@ import json
 import os
 from pathlib import Path
 from training.hpc.cluster_config import ClusterConfig
-from training.hpc.experiment_registry import ExperimentRegistry
 from training.hpc.providers.marenostrum5 import MareNostrumProvider
 from training.hpc.remote.ssh_client import SSHClient
-from .experiment_service import ExperimentStore
+from .local_database import configured_database
 from .api import create_app
 
 
@@ -16,8 +15,8 @@ def app_factory():
     if profile.total_gpu_minutes is None:
         raise ValueError("Configure total_gpu_minutes before enabling submissions")
     transport = SSHClient(cfg["ssh_alias"])
-    registry = ExperimentRegistry(cfg["submission_db"])
+    store, registry, _, _ = configured_database(cfg)
     return create_app(token=os.environ["CAPIBARA_TRAINING_TOKEN"],
-        store=ExperimentStore(cfg["experiment_db"]), profile=profile,
+        store=store, profile=profile,
         datasets=cfg["datasets"],
         provider_factory=lambda resolve: MareNostrumProvider(profile, transport, registry, resolve))
