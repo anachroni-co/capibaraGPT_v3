@@ -168,8 +168,8 @@ defmodule TrainingStudioWeb.DashboardLive do
       <section><h2>Nuevo experimento</h2>
         <form phx-submit="create">
           <label>Dataset<select name="experiment[dataset_id]" required><option :for={d <- @datasets} value={d["id"]}><%= d["id"] %></option></select></label>
-          <label>Modelo<select name="experiment[preset]"><option :for={p <- ~w(small medium large)}><%= p %></option></select></label>
-          <label>Precisión<select name="experiment[precision]"><option>bf16</option><option>fp32</option></select></label>
+          <label>Modelo<select name="experiment[preset]"><option :for={p <- ~w(small medium large)} value={p}><%= p %></option></select></label>
+          <label>Precisión<select name="experiment[precision]"><option value="bf16">bf16</option><option value="fp32">fp32</option></select></label>
           <label :for={{k, v, title} <- [{"seq_len",128,"Contexto"},{"batch_per_device",1,"Batch por GPU"},{"accumulation",4,"Acumulación"},{"max_steps",100,"Pasos"},{"save_every",20,"Guardar cada"},{"nodes",1,"Nodos"},{"minutes",30,"Minutos"},{"seed",42,"Semilla"}]}>
             <%= title %><input type="number" name={"experiment[#{k}]"} value={v} required min={if k == "seed", do: 0, else: 1}/>
           </label>
