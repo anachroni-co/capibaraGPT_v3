@@ -1,0 +1,97 @@
+"""Curated safety mutation testing in disposable source copies.
+
+Only assertion/test failures count as killed; collection failures and timeouts
+are infrastructure errors. Never mutate the working tree or run remote jobs.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+MUTANTS = [
+    ("budget-overrun", "training/hpc/experiment_registry.py",
+     "if used + gpu_minutes > budget:", "if False:",
+     "tests/unit/test_hpc_submission_safety.py"),
+    ("duplicate-processing", "services/training/processing_ledger.py",
+     "ON CONFLICT(operation_key) DO NOTHING", "ON CONFLICT(operation_key) DO UPDATE SET target=excluded.target",
+     "tests/unit/test_hpc_processing_ledger.py"),
+    ("manifest-tampering", "services/training/sync_outbox.py",
+     'if digest != envelope["sha256"]:', "if False:",
+     "tests/unit/test_hpc_migration_outbox.py"),
+    ("public-registry", "services/training/github_registry.py",
+     'if info.get("private") is not True or info.get("full_name") != "anachroni-co/capibara-training-registry":',
+     "if False:", "tests/unit/test_hpc_github_registry.py"),
+    ("remote-content-conflict", "services/training/github_registry.py",
+     "if raw != expected:", "if False:",
+     "tests/unit/test_hpc_github_registry.py"),
+    ("duplicate-owner", "services/training/artifact_catalog.py",
+     "if row != expected:", "if False:",
+     "tests/unit/test_hpc_local_database.py"),
+    ("local-training", "training/hpc/compute_router.py",
+     "(c.target != Target.LOCAL_CPU or task in CPU_TASKS)", "True",
+     "tests/unit/test_hpc_compute_router.py"),
+    ("requeue-parent", "training/hpc/remote/slurm_client.py",
+     'fields.get("Requeue") != "0" or ', "",
+     "tests/unit/test_hpc_recovery_dispatch.py"),
+]
+
+
+def run_tests(root, test, report):
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", JAX_PLATFORMS="cpu",
+               PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONPATH=str(root))
+    result = subprocess.run([sys.executable,"-m","pytest","-q",test,
+                             "--junitxml="+str(report)],
+                            cwd=root,env=env,capture_output=True,text=True,timeout=90)
+    if not report.exists():
+        return "error"
+    xml = ET.parse(report)
+    cases = xml.findall(".//testcase")
+    if result.returncode == 0 and cases and any(c.find("skipped") is None for c in cases):
+        return "passed"
+    if result.returncode == 1 and any(c.find("failure") is not None for c in cases) and not any(c.find("error") is not None for c in cases):
+        return "failed"
+    return "error"
+
+
+def main():
+    results = []
+    with tempfile.TemporaryDirectory(prefix="capibara-mutation-") as tmp:
+        tmp = Path(tmp)
+        work = tmp/"source"
+        # CI checkout only; ignore caches, VCS and local credentials.
+        work.mkdir()
+        for directory in ("services","training","tests"):
+            shutil.copytree(ROOT/directory,work/directory,
+                            ignore=shutil.ignore_patterns("__pycache__",".pytest_cache",".git",".env*"))
+        for name,path,old,new,test in MUTANTS:
+            source = work/path
+            original = source.read_text()
+            report = tmp/"junit.xml"
+            report.unlink(missing_ok=True)
+            try:
+                baseline = run_tests(work,test,report)
+                if baseline != "passed" or original.count(old) != 1:
+                    status = "error"
+                else:
+                    source.write_text(original.replace(old,new,1))
+                    report.unlink(missing_ok=True)
+                    result = run_tests(work,test,report)
+                    status = {"failed":"killed","passed":"survived","error":"error"}[result]
+            except (subprocess.TimeoutExpired,ET.ParseError):
+                status = "error"
+            finally:
+                source.write_text(original)
+            results.append({"mutant":name,"status":status})
+            print(name,status,flush=True)
+    killed = sum(r["status"]=="killed" for r in results)
+    print(json.dumps({"killed":killed,"total":len(results),"results":results}))
+    return 0 if killed == len(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
