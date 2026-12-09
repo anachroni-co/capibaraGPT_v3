@@ -17,6 +17,10 @@ single-user, not multi-tenant. Never put secrets in frontend assets.
 
 Supports catalog listing, draft creation, explicit submit confirmation,
 manual scheduler status and cancel confirmation. API calls are synchronous
-and mutations are never automatically retried. Metrics graphs, resume,
-pagination controls, automated polling and async tasks are not implemented.
-No live cluster connection or browser/compile validation has been performed.
+and mutations are never automatically retried. Metrics snapshots, graphs, manual inspection and optional polling are available.
+Remote resume, pagination controls and async tasks remain pending.
+CI has compiled Phoenix and exercised LiveView against a real loopback FastAPI
+service with a simulated SLURM provider; no live cluster or browser validation.
+
+Desktop direction: CPU-only laptop, remote GPU/TPU training. See
+[architecture ADR](../../docs/guides/training-hybrid-architecture.md).
