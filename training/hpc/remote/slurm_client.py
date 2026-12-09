@@ -55,5 +55,29 @@ class SlurmClient:
                 return JobStatus(ref, state, parts[1], parts[2])
         return JobStatus(ref, JobState.UNKNOWN, "UNKNOWN")
 
+    def recovery_parent(self, ref):
+        """Require current controller evidence, not cached accounting alone.
+        Fail closed if the controller has purged the job.
+        """
+        ident = job_id(ref.scheduler_id)
+        result = self.transport.run(["scontrol", "show", "job", "-o", ident]).strip()
+        rows = result.splitlines()
+        if len(rows) != 1:
+            raise ValueError("Ambiguous parent job")
+        fields = {}
+        for match in re.finditer(r"(?:^|\\s)(JobId|JobState|Requeue)=([^\\s]+)", rows[0]):
+            if match.group(1) in fields:
+                raise ValueError("Ambiguous controller fields")
+            fields[match.group(1)] = match.group(2)
+        raw = fields.get("JobState", "")
+        state = normalize(raw)
+        if fields.get("JobId") != ident or fields.get("Requeue") != "0" or state not in {
+                JobState.FAILED, JobState.CANCELLED, JobState.TIMEOUT, JobState.PREEMPTED}:
+            raise ValueError("Parent must be terminal and non-requeueable")
+        observed = self.status(ref)
+        if observed.state != state or observed.exit_code is None:
+            raise ValueError("Controller and accounting do not agree")
+        return observed
+
     def cancel(self, ident):
         self.transport.run(["scancel", job_id(ident)])

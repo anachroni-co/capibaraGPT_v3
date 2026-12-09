@@ -24,6 +24,9 @@ class ExperimentRegistry:
                 gpu_minutes INTEGER NOT NULL, configuration TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (experiment_id, attempt))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS recovery_receipts (
+                experiment_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+                job_id TEXT NOT NULL UNIQUE, PRIMARY KEY(experiment_id, attempt))""")
 
     def reserve(self, experiment_id, gpu_minutes=0, budget=None):
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -45,6 +48,9 @@ class ExperimentRegistry:
 
     def record(self, experiment_id, ident):
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM recovery_receipts WHERE job_id=?", (ident,)).fetchone():
+                raise ValueError("Scheduler job already registered")
             cursor = db.execute("UPDATE submissions SET state='SUBMITTED', job_id=? "
                                 "WHERE experiment_id=? AND state='SUBMITTING'", (ident, experiment_id))
             if cursor.rowcount != 1:
@@ -64,7 +70,7 @@ class ExperimentRegistry:
     def owns(self, ident):
         with closing(sqlite3.connect(self.path)) as db:
             return db.execute("SELECT 1 FROM submissions WHERE job_id=? AND state='SUBMITTED'",
-                              (ident,)).fetchone() is not None
+                              (ident,)).fetchone() is not None or db.execute("SELECT 1 FROM recovery_receipts WHERE job_id=?", (ident,)).fetchone() is not None
 
     def experiment_for_job(self, ident):
         with closing(sqlite3.connect(self.path)) as db:
@@ -108,3 +114,32 @@ class ExperimentRegistry:
                  plan.gpu_minutes,json.dumps(asdict(plan.configuration),sort_keys=True)))
             db.execute("INSERT INTO submission_events(experiment_id,event,job_id) VALUES (?, 'RECOVERY_RESERVED', ?)",
                        (plan.experiment_id,plan.parent_job_id))
+
+    def record_recovery(self, experiment_id, attempt, ident):
+        from .remote.slurm_client import job_id
+        job_id(ident)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM recovery_reservations WHERE experiment_id=? AND attempt=?",
+                              (experiment_id, attempt)).fetchone():
+                raise ValueError("Missing recovery reservation")
+            if db.execute("SELECT 1 FROM submissions WHERE job_id=?", (ident,)).fetchone():
+                raise ValueError("Scheduler job already registered")
+            db.execute("INSERT INTO recovery_receipts VALUES (?,?,?)", (experiment_id, attempt, ident))
+            db.execute("INSERT INTO submission_events(experiment_id,event,job_id) VALUES (?, 'RECOVERY_CONFIRMED', ?)",
+                       (experiment_id, ident))
+
+    def confirmed_recovery(self, experiment_id, attempt):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT job_id FROM recovery_receipts WHERE experiment_id=? AND attempt=?",
+                             (experiment_id, attempt)).fetchone()
+            return row[0] if row else None
+
+    def attempt_for_job(self, ident):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT attempt FROM recovery_receipts WHERE job_id=?", (ident,)).fetchone()
+            if row:
+                return row[0]
+            if db.execute("SELECT 1 FROM submissions WHERE job_id=?", (ident,)).fetchone():
+                return 1
+            raise ValueError("Unregistered job")
