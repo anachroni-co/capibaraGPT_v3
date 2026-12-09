@@ -20,6 +20,7 @@ class ExperimentConfig:
     precision: str = "bf16"
     platform: str = "gpu"
     devices_per_node: int = 4
+    restore_checkpoint: str | None = None
 
     def __post_init__(self):
         if self.preset not in {"small", "medium", "large"}:
@@ -38,6 +39,16 @@ class ExperimentConfig:
         for value in (self.dataset_dir, self.checkpoint_dir):
             if not isinstance(value, str) or not Path(value).is_absolute() or "://" in value:
                 raise ValueError("Use absolute local/shared filesystem paths")
+
+        if self.restore_checkpoint is not None:
+            if not isinstance(self.restore_checkpoint, str):
+                raise ValueError("Restore checkpoint must be a path")
+            source = Path(self.restore_checkpoint)
+            target = Path(self.checkpoint_dir)
+            if not source.is_absolute() or ".." in source.parts or not source.name.startswith("step-") or len(source.name) != 17 or not source.name[5:].isascii() or not source.name[5:].isdigit() or int(source.name[5:]) < 1:
+                raise ValueError("Restore requires a pinned absolute step checkpoint")
+            if source == target or target in source.parents or source in target.parents:
+                raise ValueError("Restore source and output must be separate")
 
     @classmethod
     def load(cls, path):

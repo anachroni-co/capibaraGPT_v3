@@ -1,5 +1,7 @@
 """Durable submission journal; reserve resources before remote side effects."""
 import sqlite3
+import json
+from dataclasses import asdict
 from contextlib import closing
 
 
@@ -16,6 +18,12 @@ class ExperimentRegistry:
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, experiment_id TEXT NOT NULL,
                 event TEXT NOT NULL, job_id TEXT,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS recovery_reservations (
+                experiment_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+                parent_job_id TEXT NOT NULL, checkpoint_step INTEGER NOT NULL,
+                gpu_minutes INTEGER NOT NULL, configuration TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (experiment_id, attempt))""")
 
     def reserve(self, experiment_id, gpu_minutes=0, budget=None):
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -28,7 +36,7 @@ class ExperimentRegistry:
                 legacy = db.execute("SELECT COUNT(*) FROM submissions WHERE experiment_id NOT IN (SELECT experiment_id FROM reservations)").fetchone()[0]
                 if legacy:
                     raise ValueError("Legacy jobs require budget reconciliation")
-                used = db.execute("SELECT COALESCE(SUM(gpu_minutes), 0) FROM reservations").fetchone()[0]
+                used = self._used(db)
                 if used + gpu_minutes > budget:
                     raise ValueError("Cumulative reservation budget exceeded")
             db.execute("INSERT INTO submissions VALUES (?, 'SUBMITTING', NULL)", (experiment_id,))
@@ -65,3 +73,38 @@ class ExperimentRegistry:
         if row is None:
             raise ValueError("Unregistered job")
         return row[0]
+
+    @staticmethod
+    def _used(db):
+        return sum(db.execute(f"SELECT COALESCE(SUM(gpu_minutes),0) FROM {table}").fetchone()[0]
+                   for table in ("reservations", "recovery_reservations"))
+
+    def reserve_recovery(self, plan, budget):
+        """Reserve a successor conservatively. Does not authorize submission.
+        Only attempt 2 can currently be linked to a confirmed legacy receipt.
+        """
+        if type(budget) is not int or budget < 1:
+            raise ValueError("Explicit positive budget required")
+        if plan.attempt != 2 or plan.parent_attempt != 1 or type(plan.gpu_minutes) is not int or plan.gpu_minutes < 1:
+            raise ValueError("Recovery reservation requires a first-attempt receipt")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT job_id,state FROM submissions WHERE experiment_id=?",
+                             (plan.experiment_id,)).fetchone()
+            if row != (plan.parent_job_id, "SUBMITTED"):
+                raise ValueError("Unconfirmed parent receipt")
+            legacy = db.execute("SELECT COUNT(*) FROM submissions WHERE experiment_id NOT IN (SELECT experiment_id FROM reservations)").fetchone()[0]
+            if legacy:
+                raise ValueError("Legacy jobs require budget reconciliation")
+            if db.execute("SELECT 1 FROM recovery_reservations WHERE experiment_id=? AND attempt=?",
+                          (plan.experiment_id,plan.attempt)).fetchone():
+                raise ValueError("Recovery already reserved")
+            if self._used(db) + plan.gpu_minutes > budget:
+                raise ValueError("Cumulative reservation budget exceeded")
+            db.execute("""INSERT INTO recovery_reservations
+                (experiment_id,attempt,parent_job_id,checkpoint_step,gpu_minutes,configuration)
+                VALUES (?,?,?,?,?,?)""",
+                (plan.experiment_id,plan.attempt,plan.parent_job_id,plan.checkpoint_step,
+                 plan.gpu_minutes,json.dumps(asdict(plan.configuration),sort_keys=True)))
+            db.execute("INSERT INTO submission_events(experiment_id,event,job_id) VALUES (?, 'RECOVERY_RESERVED', ?)",
+                       (plan.experiment_id,plan.parent_job_id))

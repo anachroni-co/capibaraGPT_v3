@@ -72,7 +72,7 @@ def run(cfg, resume, topology, mesh):
 
     state = jax.jit(init, out_shardings=rep)()
     metadata = {k: v for k, v in asdict(cfg).items()
-                if k not in {"max_steps", "save_every", "dataset_dir", "checkpoint_dir"}}
+                if k not in {"max_steps", "save_every", "dataset_dir", "checkpoint_dir", "restore_checkpoint"}}
     metadata.update(dataset=dataset.fingerprint, processes=topology.process_count,
                     objective="next_token_v1", model_config=repr(model_cfg))
     root = Path(cfg.checkpoint_dir)
@@ -80,7 +80,20 @@ def run(cfg, resume, topology, mesh):
     existing = sorted((p for p in root.glob("step-*") if p.is_dir()
                        and (p / "training_metadata.json").is_file()
                        and p.name[5:].isdigit()), key=lambda p: int(p.name[5:]))
-    if resume:
+    if cfg.restore_checkpoint is not None:
+        if resume or any(root.iterdir()):
+            raise ValueError("Pinned restore requires a fresh output directory and no --resume")
+        source = Path(cfg.restore_checkpoint)
+        resolved_source = source.resolve(strict=True)
+        resolved_root = root.resolve(strict=True)
+        if resolved_root == resolved_source or resolved_root in resolved_source.parents or resolved_source in resolved_root.parents:
+            raise ValueError("Restore source and output overlap")
+        if source.is_symlink() or not (source / "training_metadata.json").is_file():
+            raise ValueError("Pinned checkpoint metadata unavailable")
+        state = restore_full_state(source, state, metadata)
+        if int(state.step.addressable_data(0)) != int(source.name[5:]):
+            raise ValueError("Checkpoint step does not match pinned directory")
+    elif resume:
         if not existing:
             raise FileNotFoundError("No complete checkpoint to resume")
         state = restore_full_state(existing[-1], state, metadata)
