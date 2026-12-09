@@ -25,3 +25,38 @@ jobs:
       - run: mix deps.get
       - run: mix compile
       - run: mix test
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-training-api.txt
+        working-directory: .
+      - name: LiveView to FastAPI HTTP integration (simulated SLURM)
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CAPIBARA_CI_SIMULATED=1
+          export TRAINING_API_TOKEN="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          export STUDIO_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          export TRAINING_API_URL=http://127.0.0.1:8890
+          export CAPIBARA_CI_DB="$RUNNER_TEMP/studio-http.db"
+          echo "::add-mask::$TRAINING_API_TOKEN"
+          echo "::add-mask::$STUDIO_PASSWORD"
+          python -m uvicorn --app-dir tests/integration hpc_http_fixture:app_factory --factory --host 127.0.0.1 --port 8890 > "$RUNNER_TEMP/studio-http.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          python - <<'PY'
+          import os, time, urllib.request
+          for _ in range(50):
+              try:
+                  request = urllib.request.Request(os.environ["TRAINING_API_URL"] + "/clusters", headers={"Authorization": "Bearer " + os.environ["TRAINING_API_TOKEN"]})
+                  with urllib.request.urlopen(request, timeout=1) as response:
+                      assert response.status == 200
+                  break
+              except OSError:
+                  time.sleep(0.2)
+          else:
+              raise RuntimeError("FastAPI fixture did not start")
+          PY
+          cd apps/training_studio
+          mix test test/http_integration_test.exs

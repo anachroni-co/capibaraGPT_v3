@@ -1,0 +1,45 @@
+defmodule TrainingStudioWeb.HttpIntegrationTest do
+  use ExUnit.Case, async: false
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+  import Plug.Conn
+  @endpoint TrainingStudioWeb.Endpoint
+  if System.get_env("CAPIBARA_CI_SIMULATED") != "1" do
+    @moduletag :skip
+  end
+
+  test "operator creates, submits, monitors and cancels through real HTTP" do
+    token = System.fetch_env!("TRAINING_API_TOKEN")
+    password = System.fetch_env!("STUDIO_PASSWORD")
+    base = System.fetch_env!("TRAINING_API_URL")
+    assert {:ok, %{status: 401}} = Req.get(base <> "/clusters", retry: false)
+    conn = build_conn() |> put_req_header("authorization", "Basic " <> Base.encode64("operator:" <> password))
+    {:ok, view, html} = live(conn, "/")
+    assert html =~ "simulated-slurm"
+    assert html =~ "ci-corpus"
+    refute html =~ token
+
+    html = view |> form("form[phx-submit=create]", experiment: %{
+      dataset_id: "ci-corpus", preset: "small", precision: "bf16",
+      seq_len: "128", batch_per_device: "1", accumulation: "4",
+      max_steps: "100", save_every: "20", nodes: "1", minutes: "30",
+      seed: "42", learning_rate: "0.0001"
+    }) |> render_submit()
+    assert html =~ "Borrador creado"
+    assert html =~ "DRAFT"
+    assert view |> element("button[phx-value-action=submit]") |> render_click() =~ "Confirmar"
+    assert view |> element("button[phx-click=confirm]") |> render_click() =~ "SUBMITTED"
+    assert render_click(view, "status") =~ "RUNNING"
+    assert render_click(view, "monitor") =~ "2.5"
+
+    {:ok, experiments} = TrainingStudio.ApiClient.request(:get, "/experiments")
+    assert [%{"id" => id, "job_id" => job}] = experiments
+    assert is_binary(job)
+    assert {:error, "API HTTP 409; refresh before retrying"} =
+      TrainingStudio.ApiClient.request(:post, "/experiments/#{id}/submit")
+    assert view |> element("button[phx-value-action=cancel]") |> render_click() =~ "Confirmar"
+    render_click(view, "confirm")
+    assert render_click(view, "status") =~ "CANCELLED"
+    refute render(view) =~ token
+  end
+end
