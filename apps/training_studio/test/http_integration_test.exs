@@ -40,6 +40,12 @@ defmodule TrainingStudioWeb.HttpIntegrationTest do
     assert view |> element("button[phx-value-action=cancel]") |> render_click() =~ "Confirmar"
     render_click(view, "confirm")
     assert render_click(view, "status") =~ "CANCELLED"
+    assert render_click(view, "inspect", %{"kind" => "checkpoints"}) =~ "Recuperar paso 20"
+    assert view |> element("button[phx-click=ask_recover]") |> render_click() =~ "Checkpoint paso 20"
+    assert view |> element("button[phx-click=confirm]") |> render_click() =~ "Recuperación enviada"
+    assert render_click(view, "status") =~ "RUNNING"
+    assert render(view) =~ "Intento 2"
+    assert render(view) =~ "1001"
     refute render(view) =~ token
   end
 end

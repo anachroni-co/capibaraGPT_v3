@@ -25,6 +25,13 @@ class SimulatedProvider:
     def cancel(self, ref):
         self.jobs[ref.scheduler_id] = JobState.CANCELLED
 
+    def checkpoints(self, ref):
+        return [{"step": 20, "metadata_present": True, "restore_verified": False}]
+
+    def submit_recovery(self, experiment_id, checkpoint_step):
+        assert checkpoint_step == 20
+        return self.submit(experiment_id)
+
     def logs(self, ref, stream):
         self.jobs[ref.scheduler_id]
         return '{"step":1,"loss":2.5,"tokens":128,"tokens_per_second":64.0}\n' if stream == "out" else ""
@@ -39,4 +46,4 @@ def app_factory():
     return create_app(token=os.environ["TRAINING_API_TOKEN"],
                       store=ExperimentStore(db), profile=profile,
                       datasets={"ci-corpus": "/simulated/tokens"},
-                      provider_factory=lambda _: SimulatedProvider())
+                      provider_factory=lambda _: SimulatedProvider(), enable_remote_resume=True)

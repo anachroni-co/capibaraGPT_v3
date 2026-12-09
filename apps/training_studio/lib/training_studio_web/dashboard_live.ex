@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil)
     {:ok, if(connected?(socket), do: refresh(socket), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -31,7 +31,69 @@ defmodule TrainingStudioWeb.DashboardLive do
     end
   end
 
-  def handle_event("refresh", _, socket), do: {:noreply, socket |> refresh() |> refresh_selected()}
+  defp load_attempts(socket) do
+    socket = assign(socket, attempts: [], recovery_enabled: false, recovery_step: nil, confirm: nil)
+    case socket.assigns.selected do
+      %{"id" => id} ->
+        case ApiClient.request(:get, "/experiments/#{id}/attempts") do
+          {:ok, %{"attempts" => rows, "remote_resume_enabled" => enabled}} ->
+            assign(socket, attempts: rows, recovery_enabled: enabled == true)
+          {:error, e} -> assign(socket, :error, e)
+          _ -> socket
+        end
+      _ -> socket
+    end
+  end
+
+  defp can_recover?(assigns) do
+    assigns.recovery_enabled and
+      match?([%{"number" => 1, "state" => state}] when state in ["FAILED","TIMEOUT","CANCELLED","PREEMPTED"], assigns.attempts)
+  end
+
+  defp recovery_pending?(assigns) do
+    match?(%{"number" => 2, "state" => "SUBMITTING", "job_id" => nil}, List.last(assigns.attempts))
+  end
+
+  defp clear_monitor(socket), do: assign(socket, status: nil, metrics: [], logs: nil,
+    checkpoints: nil, accounting: nil, polling: false, monitor_error: nil)
+
+  def handle_event("refresh", _, socket), do: {:noreply, socket |> refresh() |> refresh_selected() |> load_attempts()}
+  def handle_event("attempts", _, socket), do: {:noreply, load_attempts(socket)}
+  def handle_event("ask_recover", %{"step" => raw}, socket) do
+    case Integer.parse(raw) do
+      {step, ""} when step > 0 ->
+        if can_recover?(socket.assigns) and Enum.any?(socket.assigns.checkpoints || [], &(&1["step"] == step and &1["metadata_present"] == true)) do
+          {:noreply, assign(socket, confirm: "recover", recovery_step: step)}
+        else
+          {:noreply, assign(socket, :error, "Recuperación no disponible")}
+        end
+      _ -> {:noreply, socket}
+    end
+  end
+  def handle_event("confirm", _, %{assigns: %{selected: %{"id" => id}, confirm: "recover", recovery_step: step}} = socket) when is_integer(step) do
+    if can_recover?(socket.assigns) do
+      result = ApiClient.request(:post, "/experiments/#{id}/recover", %{"checkpoint_step" => step})
+      socket = socket |> clear_monitor() |> load_attempts()
+      case result do
+        {:ok, _} -> {:noreply, assign(socket, notice: "Recuperación enviada; consultar SLURM", error: nil)}
+        {:error, e} -> {:noreply, assign(socket, error: e, notice: nil)}
+      end
+    else
+      {:noreply, assign(socket, confirm: nil, recovery_step: nil)}
+    end
+  end
+  def handle_event("reconcile_recovery", _, %{assigns: %{selected: %{"id" => id}}} = socket) do
+    if recovery_pending?(socket.assigns) do
+      result = ApiClient.request(:post, "/experiments/#{id}/recover/reconcile")
+      socket = socket |> clear_monitor() |> load_attempts()
+      case result do
+        {:ok, _} -> {:noreply, assign(socket, notice: "Recibo reconciliado", error: nil)}
+        {:error, e} -> {:noreply, assign(socket, error: e, notice: nil)}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
   def handle_event("create", %{"experiment" => params}, socket) do
     try do
       body = Map.take(params, ["dataset_id", "preset", "precision"])
@@ -39,7 +101,7 @@ defmodule TrainingStudioWeb.DashboardLive do
         body, fn k, acc -> Map.put(acc, k, String.to_integer(Map.fetch!(params, k))) end)
       body = Map.put(body, "learning_rate", String.to_float(Map.fetch!(params, "learning_rate")))
       case ApiClient.request(:post, "/experiments", body) do
-        {:ok, exp} -> {:noreply, refresh(assign(socket, selected: exp, status: nil, metrics: [], logs: nil, polling: false, checkpoints: nil, accounting: nil, confirm: nil, notice: "Borrador creado"))}
+        {:ok, exp} -> {:noreply, refresh(assign(socket, selected: exp, status: nil, metrics: [], logs: nil, polling: false, checkpoints: nil, accounting: nil, confirm: nil, notice: "Borrador creado")) |> load_attempts()}
         {:error, e} -> {:noreply, assign(socket, :error, e)}
       end
     rescue
@@ -49,7 +111,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   def handle_event("select", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.experiments, &(&1["id"] == id)) do
       nil -> {:noreply, socket}
-      exp -> {:noreply, assign(socket, selected: exp, status: nil, confirm: nil, metrics: [], logs: nil, polling: false, monitor_error: nil, checkpoints: nil, accounting: nil)}
+      exp -> {:noreply, assign(socket, selected: exp, status: nil, confirm: nil, metrics: [], logs: nil, polling: false, monitor_error: nil, checkpoints: nil, accounting: nil) |> load_attempts()}
     end
   end
   def handle_event("ask", %{"action" => action}, socket) when action in ["submit", "cancel"] do
@@ -63,13 +125,13 @@ defmodule TrainingStudioWeb.DashboardLive do
       {:ok, _} ->
         socket = refresh(socket)
         exp = Enum.find(socket.assigns.experiments, &(&1["id"] == id)) || socket.assigns.selected
-        {:noreply, assign(socket, selected: exp, notice: "Solicitud aceptada; consultar estado SLURM")}
+        {:noreply, assign(socket, selected: exp, notice: "Solicitud aceptada; consultar estado SLURM") |> load_attempts()}
       {:error, e} -> {:noreply, assign(socket |> refresh() |> refresh_selected(), :error, e)}
     end
   end
   def handle_event("status", _, %{assigns: %{selected: %{"id" => id}}} = socket) do
     case ApiClient.request(:get, "/experiments/#{id}/status") do
-      {:ok, status} -> {:noreply, assign(socket, status: status, error: nil)}
+      {:ok, status} -> {:noreply, assign(socket, status: status, error: nil) |> load_attempts()}
       {:error, e} -> {:noreply, assign(socket, :error, e)}
     end
   end
@@ -185,12 +247,20 @@ defmodule TrainingStudioWeb.DashboardLive do
       </section>
       <section :if={@selected}><h2>Detalle del experimento</h2>
         <p><%= @selected["id"] %> · <%= @selected["state"] %></p>
-        <p>SLURM: <%= @selected["job_id"] || "Sin ID confirmado" %></p>
+        <p>SLURM original: <%= @selected["job_id"] || "Sin ID confirmado" %></p>
+        <h3>Linaje de intentos</h3>
+        <button phx-click="attempts">Actualizar intentos</button>
+        <p :if={!@recovery_enabled}>Recuperación remota deshabilitada por el servidor.</p>
+        <article :for={a <- @attempts}>
+          Intento <%= a["number"] %> · <%= a["state"] %> · SLURM <%= a["job_id"] || "sin recibo" %>
+          <span :if={a["parent_number"]}> · origen <%= a["parent_number"] %> / paso <%= a["checkpoint_step"] %></span>
+        </article>
+        <button :if={recovery_pending?(assigns)} phx-click="reconcile_recovery">Reconciliar recibo</button>
         <pre><%= Jason.encode!(@selected["specification"], pretty: true) %></pre>
         <button :if={@selected["state"] == "DRAFT"} phx-click="ask" phx-value-action="submit">Enviar entrenamiento</button>
-        <button :if={@selected["job_id"]} phx-click="status">Consultar SLURM</button>
-        <button :if={@selected["job_id"]} phx-click="ask" phx-value-action="cancel">Cancelar trabajo</button>
-        <div :if={@confirm} role="alert"><p>Confirmar <%= @confirm %> para este experimento. El envío consume recursos asignados.</p><button phx-click="confirm">Confirmar</button><button phx-click="dismiss">Volver</button></div>
+        <button :if={@selected["job_id"]} phx-click="status" disabled={recovery_pending?(assigns)}>Consultar SLURM</button>
+        <button :if={@selected["job_id"]} phx-click="ask" phx-value-action="cancel" disabled={recovery_pending?(assigns)}>Cancelar trabajo</button>
+        <div :if={@confirm} role="alert"><p>Confirmar <%= @confirm %> para este experimento.<span :if={@confirm == "recover"}> Checkpoint paso <%= @recovery_step %>; nuevo intento con presupuesto independiente.</span> El envío consume recursos asignados.</p><button phx-click="confirm">Confirmar</button><button phx-click="dismiss">Volver</button></div>
         <pre :if={@status}><%= Jason.encode!(@status, pretty: true) %></pre>
         <div :if={@selected["job_id"]}>
           <h3>Monitor de entrenamiento</h3>
@@ -213,6 +283,9 @@ defmodule TrainingStudioWeb.DashboardLive do
           <button phx-click="inspect" phx-value-kind="checkpoints">Consultar checkpoints</button>
           <button phx-click="inspect" phx-value-kind="accounting">Consultar consumo SLURM</button>
           <p>La presencia de metadatos no certifica que un checkpoint sea recuperable.</p>
+          <div :if={can_recover?(assigns)}>
+            <button :for={cp <- @checkpoints || []} :if={cp["metadata_present"]} phx-click="ask_recover" phx-value-step={cp["step"]}>Recuperar paso <%= cp["step"] %></button>
+          </div>
           <pre :if={@checkpoints != nil}><%= Jason.encode!(@checkpoints, pretty: true) %></pre>
           <pre :if={@accounting != nil}><%= Jason.encode!(@accounting, pretty: true) %></pre>
         </div>
