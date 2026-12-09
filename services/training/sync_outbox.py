@@ -60,3 +60,13 @@ class SyncOutbox:
         with closing(sqlite3.connect(self.path)) as db:
             row = db.execute("SELECT state,remote_commit FROM sync_outbox WHERE sha256=?", (digest,)).fetchone()
         return dict(zip(("state","remote_commit"),row)) if row else None
+
+    def pending_publication(self,digest):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT sha256,experiment_id,payload FROM sync_outbox WHERE sha256=? AND state='PUBLISHING'", (digest,)).fetchone()
+        return {"sha256":row[0],"experiment_id":row[1],"manifest":json.loads(row[2])} if row else None
+
+    def discard_published_payload(self,digest):
+        """Keep receipt, release redundant payload after explicit retention decision."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            return db.execute("UPDATE sync_outbox SET payload='' WHERE sha256=? AND state='PUBLISHED'", (digest,)).rowcount == 1
