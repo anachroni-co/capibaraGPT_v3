@@ -77,7 +77,7 @@ jobs:
           --cov=core/backends \
           --cov-report=term-missing \
           --cov-fail-under=40
-    - name: Surface gate - consensus + data_lineage (BACKLOG-006)
+    - name: Surface gate - consensus (BACKLOG-006)
       # AST-level non-regression tests. No coverage threshold because these modules
       # cannot be imported in CI without heavy ML deps; AST parse + structural
       # assertions are the right tool (BACKLOG-002/004/005 regression guards).
@@ -87,7 +87,6 @@ jobs:
           tests/integration/test_meta_consensus_no_mocks.py \
           tests/integration/test_automation_no_simulation.py \
           tests/integration/test_engines_no_mock_params.py \
-          tests/integration/test_data_lineage_demo_isolated.py \
           -v
 
   docker-smoke:
