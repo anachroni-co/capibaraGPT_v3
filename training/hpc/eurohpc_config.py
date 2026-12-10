@@ -164,7 +164,7 @@ class EuroHPCConfig:
     backend: DistributedBackend = DistributedBackend.DEEPSPEED
 
     # ZeRO configuration (DeepSpeed)
-    zero_stage: int = 2
+    zero_stage: Optional[int] = None  # None = chosen from model size / GPU memory
     cpu_offload: bool = False
     nvme_offload: bool = False
     nvme_path: str = "/local_nvme"
@@ -239,6 +239,7 @@ class EuroHPCConfig:
             learning_rate=self.learning_rate,
             use_cpu_offload=self.cpu_offload,
             use_nvme_offload=self.nvme_offload,
+            zero_stage=self.zero_stage,
         )
 
     def get_fsdp_config(self) -> FSDPConfig:

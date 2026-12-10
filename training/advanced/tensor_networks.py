@@ -168,6 +168,10 @@ class TensorTrainDecomposition:
         # Handle torch tensors
         if hasattr(tensor, 'numpy'):
             tensor = tensor.detach().cpu().numpy()
+        elif not hasattr(tensor, 'reshape'):
+            # Shape-only descriptor (no data): plan the TT structure and
+            # ranks symbolically, as when NumPy is unavailable.
+            return self._mock_decompose(tensor)
 
         self.original_shape = tensor.shape
 
