@@ -10,6 +10,7 @@ This module implements a high-performance consensus router that combines:
 - TPU v6 optimizations for maximum performance
 """
 
+import math
 import logging
 import asyncio
 import time
@@ -62,8 +63,8 @@ try:
         OptimizedRouterType, OptimizedRoutingResult
     )
     from capibara.core.memory_pool import MemoryPool, managed_array
-    from capibara.core.gpu_acceleration import GPUAccelerator
-    from capibara.core.distributed_cache import cached, CacheConfig
+    from capibara.core.gpu_acceleration import GPUAccelerator, get_gpu_accelerator
+    from capibara.core.distributed_cache import cached, CacheConfig, get_distributed_cache
     OPTIMIZATIONS_AVAILABLE = True
 except ImportError:
     OPTIMIZATIONS_AVAILABLE = False
@@ -403,7 +404,7 @@ class OptimizedConsensusRouter(HybridExpertRouter):
     async def _initialize_memory_pool(self):
         """Initialize memory pool for routing operations."""
         
-        from capibara.core.memory_pool import MemoryPoolConfig
+        from capibara.core.memory_pool import MemoryPoolConfig, get_memory_pool
         
         pool_config = MemoryPoolConfig(
             pool_size_mb=self.optimization_config.pool_size_mb,

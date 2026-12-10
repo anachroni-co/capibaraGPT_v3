@@ -28,7 +28,7 @@ jobs:
         python -m pip install --upgrade pip
         # BACKLOG-006: pytest-cov is required by the coverage gate below.
         # numpy is required by tests/conftest.py (shared fixtures).
-        pip install flake8 pytest pytest-cov fastapi uvicorn numpy
+        pip install flake8 pytest pytest-cov fastapi uvicorn numpy httpx
         if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
     - name: Validate syntax and imports
       run: |

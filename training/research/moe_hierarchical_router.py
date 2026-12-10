@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, Any, Union
 
 from ..jax_utils import (
-    np, softmax, relu, sigmoid,
+    jax, jnp, np, softmax, relu, sigmoid,
     JAX_AVAILABLE, ARM_OPTIMIZATIONS_AVAILABLE, ARMAxionInferenceOptimizer
 )
 

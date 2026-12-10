@@ -12,10 +12,12 @@ This module provides extensive benchmarking capabilities for the optimized meta-
 - Cache performance analysis
 """
 
+import os
 import logging
 import asyncio
 import time
 import statistics
+from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -35,7 +37,9 @@ from .optimized_meta_consensus import (
     OptimizedMetaConsensusSystem, OptimizedConsensusConfig, OptimizationLevel
 )
 from .meta_consensus_system import MetaConsensusSystem, MetaConsensusConfig, ConsensusMode
-from .distributed_consensus_cache import DistributedConsensusCache, CacheConfig
+from .distributed_consensus_cache import (
+    DistributedConsensusCache, CacheConfig, CompressionType, LZ4_AVAILABLE
+)
 from .consensus_memory_manager import ConsensusMemoryManager, MemoryPoolType
 
 logger = logging.getLogger(__name__)
