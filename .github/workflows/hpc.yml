@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
-      - run: pip install pytest
+      - run: pip install pytest numpy  # numpy: required by tests/conftest.py
       - run: python -c "from training.hpc import EuroHPCTrainer, DistributedBackend"
       - run: python scripts/train_eurohpc.py --system marenostrum5 --nodes 4 --dry-run
       - run: python -m pytest tests/unit/test_hpc_module.py tests/unit/test_hpc_control_plane.py tests/unit/test_hpc_jax_distributed.py -v
