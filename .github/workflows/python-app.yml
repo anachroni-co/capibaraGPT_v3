@@ -30,7 +30,7 @@ jobs:
         # numpy is required by tests/conftest.py (shared fixtures).
         # JAX stack pinned to match canonical-core.yml; flax/optax are needed
         # because several modules import jax, flax and optax in one try block.
-        pip install flake8 pytest pytest-cov fastapi uvicorn numpy httpx 'jax[cpu]==0.4.38' 'flax==0.10.2' 'optax==0.2.4'
+        pip install flake8 pytest pytest-cov fastapi uvicorn numpy httpx toml 'jax[cpu]==0.4.38' 'flax==0.10.2' 'optax==0.2.4'
         if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
     - name: Validate syntax and imports
       run: |
