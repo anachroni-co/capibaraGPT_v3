@@ -5,6 +5,11 @@ on:
     branches: ['feat/training-studio-hpc']
     paths:
       - 'scripts/desktop/**'
+      - 'apps/training_studio_desktop/**'
+      - 'apps/training_studio/**'
+      - 'services/training/**'
+      - 'training/hpc/**'
+      - 'requirements-training-api.txt'
       - '.github/workflows/training-studio-linux-package.yml'
 permissions:
   contents: read
@@ -28,6 +33,26 @@ jobs:
           sudo apt-get install -y ./capibara-training-studio_0.1.0_amd64.deb
           cd /opt/capibara-training-studio/controller
           ../venv/bin/python -c 'from services.training.app import app_factory; from services.training.local_dispatcher import dispatch'
+      - name: Validate relocated AppDir without packaging tool
+        run: |
+          set -euo pipefail
+          app="$(mktemp -d)/Capibara.AppDir"
+          mkdir -p "$app"
+          dpkg-deb -x dist/capibara-training-studio_0.1.0_amd64.deb "$app"
+          install -m 0755 scripts/desktop/AppRun "$app/AppRun"
+          "$app/AppRun" --check-runtime
+      - name: Build AppImage when verified tool is configured
+        if: ${{ vars.APPIMAGETOOL_URL != '' && vars.APPIMAGETOOL_SHA256 != '' }}
+        env:
+          TOOL_URL: ${{ vars.APPIMAGETOOL_URL }}
+          APPIMAGETOOL_SHA256: ${{ vars.APPIMAGETOOL_SHA256 }}
+        run: |
+          set -euo pipefail
+          [[ "$TOOL_URL" == https://github.com/AppImage/appimagetool/releases/download/* ]]
+          export APPIMAGETOOL="$RUNNER_TEMP/appimagetool"
+          curl --fail --location --proto '=https' --proto-redir '=https' "$TOOL_URL" -o "$APPIMAGETOOL"
+          chmod +x "$APPIMAGETOOL"
+          bash scripts/desktop/build-linux-appimage.sh
       - uses: actions/upload-artifact@v4
         with:
           name: training-studio-linux-amd64-candidate

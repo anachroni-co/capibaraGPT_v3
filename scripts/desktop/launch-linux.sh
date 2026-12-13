@@ -2,6 +2,10 @@
 set -euo pipefail
 umask 077
 root=/opt/capibara-training-studio
+# AppRun sets this to its own mounted/extracted immutable payload.
+if [[ -n "${CAPIBARA_APPIMAGE_ROOT:-}" ]]; then
+    root="$CAPIBARA_APPIMAGE_ROOT"
+fi
 config="${XDG_CONFIG_HOME:-$HOME/.config}/capibara-training-studio"
 data="${XDG_DATA_HOME:-$HOME/.local/share}/capibara-training-studio"
 mkdir -p "$config" "$data"
