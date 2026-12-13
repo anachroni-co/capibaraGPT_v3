@@ -31,3 +31,16 @@ def test_private_api(tmp_path):
     assert client.get(url + "/status").json()["state"] == "RUNNING"
     assert client.post(url + "/cancel").status_code == 202
     assert client.get("/schema").status_code == 200
+
+
+def test_desktop_readiness_authenticated(tmp_path,monkeypatch):
+    profile=ClusterConfig("acct","acc","qos","/repo","/venv/python","/runs",2,60,16,128)
+    provider=Mock()
+    app=create_app(token="x"*40,store=ExperimentStore(tmp_path/"db"),profile=profile,datasets={},provider_factory=lambda _:provider)
+    client=TestClient(app)
+    monkeypatch.setenv("CAPIBARA_DESKTOP_NONCE","a"*64)
+    assert client.get("/desktop/ready").status_code==401
+    client.headers["Authorization"]="Bearer "+"x"*40
+    assert client.get("/desktop/ready").text=="capibara-api:"+"a"*64
+    monkeypatch.delenv("CAPIBARA_DESKTOP_NONCE")
+    assert client.get("/desktop/ready").status_code==404

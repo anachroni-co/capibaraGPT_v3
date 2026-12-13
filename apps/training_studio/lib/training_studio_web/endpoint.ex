@@ -10,5 +10,17 @@ defmodule TrainingStudioWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Session, @session
   plug TrainingStudioWeb.OperatorAuth
+  plug :desktop_ready
   plug TrainingStudioWeb.Router
+
+  defp desktop_ready(%Plug.Conn{method: "GET", request_path: "/desktop/ready"} = conn, _opts) do
+    import Plug.Conn
+    nonce = System.get_env("CAPIBARA_DESKTOP_NONCE", "")
+    if byte_size(nonce) == 64 do
+      conn |> put_resp_content_type("text/plain") |> send_resp(200, "capibara-phoenix:" <> nonce) |> halt()
+    else
+      conn |> send_resp(404, "Not found") |> halt()
+    end
+  end
+  defp desktop_ready(conn, _opts), do: conn
 end

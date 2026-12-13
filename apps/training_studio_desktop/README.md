@@ -36,3 +36,18 @@ supervised mode during active local transfers or on an untrusted machine.
 The default external-service mode remains unchanged. Workers, single-instance
 locking, keychain, authenticated health checks and graceful process-group
 shutdown remain future work.
+
+
+## Readiness and shutdown hardening
+
+Supervised mode holds an advisory lock in the trusted profile directory,
+checks authenticated readiness endpoints using a fresh 256-bit launch nonce,
+and refuses redirects or HTTP proxies. On Unix it attempts SIGTERM before
+force-killing its direct children after five seconds. The lock scopes to
+the profile directory; fixed ports remain a secondary guard. The launch
+nonce prevents accidental acceptance of a stale service, not a malicious
+same-user process that can inspect environment or intercept the port.
+Readiness sends credentials over loopback HTTP; a port-binding race remains.
+External-service mode is unchanged. No worker supervision or process-tree
+termination yet, and no active-transfer-safe shutdown claim. Build generates
+a placeholder PNG for development; actual installer branding is pending.

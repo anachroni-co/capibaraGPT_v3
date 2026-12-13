@@ -53,6 +53,15 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
             raise HTTPException(409, "No confirmed scheduler job for latest attempt")
         return JobRef(provider.name, attempts[-1]["job_id"])
 
+    @app.get("/desktop/ready")
+    def desktop_ready():
+        import os
+        from fastapi.responses import PlainTextResponse
+        nonce=os.environ.get("CAPIBARA_DESKTOP_NONCE","")
+        if len(nonce)!=64:
+            raise HTTPException(404,"Desktop readiness disabled")
+        return PlainTextResponse("capibara-api:"+nonce)
+
     @app.get("/schema")
     def schema():
         return app.openapi()

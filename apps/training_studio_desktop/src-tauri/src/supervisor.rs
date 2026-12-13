@@ -1,6 +1,6 @@
 //! Development supervisor. Only starts explicitly configured trusted local programs.
 use std::{
-    env, io, net::{TcpListener, TcpStream}, path::PathBuf,
+    env, io, net::TcpListener, path::PathBuf,
     process::{Child, Command, Stdio}, thread, time::{Duration, Instant},
 };
 
@@ -23,6 +23,7 @@ fn require_free(port: u16) -> io::Result<()> {
 
 pub struct Services {
     children: Vec<Child>,
+    _instance: Option<std::fs::File>,
 }
 
 impl Services {
@@ -36,24 +37,43 @@ impl Services {
                 return Err(invalid("Local service credentials are missing or too short"));
             }
         }
-        let mut services = Self { children: Vec::new() };
+        // Use the canonical trusted deployment profile's directory for the lock.
+        let lock_path = profile.parent().ok_or_else(|| invalid("Invalid profile directory"))?.join(".training-studio-desktop.lock");
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let lock = options.open(lock_path)?;
+        fs2::FileExt::try_lock_exclusive(&lock).map_err(|_| invalid("Desktop instance already active"))?;
+        let mut random = [0u8;32];
+        getrandom::fill(&mut random).map_err(|_| invalid("System random unavailable"))?;
+        let nonce: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        let client = reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(2)).build().map_err(|_| invalid("Cannot initialize local HTTP client"))?;
+        let password = env::var("STUDIO_PASSWORD").map_err(|_| invalid("Missing operator credential"))?;
+        let mut services = Self { children: Vec::new(), _instance: Some(lock) };
         require_free(8890)?;
         require_free(4001)?;
         let token = env::var("CAPIBARA_TRAINING_TOKEN").map_err(|_| invalid("Missing API credential"))?;
         let mut api = Command::new(python);
         api.current_dir(&repo).args(["-m","uvicorn","services.training.app:app_factory","--factory","--host","127.0.0.1","--port","8890","--workers","1"])
             .env("CAPIBARA_TRAINING_PROFILE",profile)
+            .env("CAPIBARA_DESKTOP_NONCE",&nonce)
             .env_remove("STUDIO_PASSWORD").env_remove("SECRET_KEY_BASE");
         services.spawn(api)?;
-        services.wait_listener(8890)?;
+        services.wait_ready(&client,8890,&token,false,&nonce)?;
         let mut phoenix = Command::new(mix);
         phoenix.current_dir(repo.join("apps/training_studio")).args(["phx.server"])
             .env("MIX_ENV","dev").env("PHX_SERVER","true")
             .env("TRAINING_API_TOKEN",token)
+            .env("CAPIBARA_DESKTOP_NONCE",&nonce)
             .env("TRAINING_API_URL","http://127.0.0.1:8890")
             .env_remove("CAPIBARA_TRAINING_TOKEN");
         services.spawn(phoenix)?;
-        services.wait_listener(4001)?;
+        services.wait_ready(&client,4001,&password,true,&nonce)?;
         Ok(services)
     }
 
@@ -62,7 +82,8 @@ impl Services {
         Ok(())
     }
 
-    fn wait_listener(&mut self, port: u16) -> io::Result<()> {
+    fn wait_ready(&mut self, client: &reqwest::blocking::Client, port: u16, credential: &str, phoenix: bool, nonce: &str) -> io::Result<()> {
+        let expected = format!("capibara-{}:{nonce}", if phoenix {"phoenix"} else {"api"});
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             for child in &mut self.children {
@@ -70,8 +91,14 @@ impl Services {
                     return Err(io::Error::other("Local service exited during startup"));
                 }
             }
-            if TcpStream::connect_timeout(&([127,0,0,1],port).into(),Duration::from_millis(200)).is_ok() {
-                return Ok(());
+            let request = client.get(format!("http://127.0.0.1:{port}/desktop/ready"));
+            let request = if phoenix { request.basic_auth("operator",Some(credential)) } else { request.bearer_auth(credential) };
+            if let Ok(response) = request.send() {
+                if response.status().as_u16()==200 && response.content_length()==Some(expected.len() as u64) {
+                    if response.text().ok().as_deref()==Some(expected.as_str()) {
+                        return Ok(());
+                    }
+                }
             }
             if Instant::now() >= deadline {
                 return Err(io::Error::new(io::ErrorKind::TimedOut,"Local service readiness timeout"));
@@ -83,7 +110,17 @@ impl Services {
     pub fn stop(&mut self) {
         for child in self.children.iter_mut().rev() {
             if matches!(child.try_wait(), Ok(None)) {
-                let _ = child.kill();
+                #[cfg(unix)]
+                {
+                    // Only signal our unreaped direct child, never a scheduler job.
+                    unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM); }
+                    let deadline = Instant::now()+Duration::from_secs(5);
+                    while Instant::now()<deadline {
+                        if !matches!(child.try_wait(),Ok(None)) { break; }
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                }
+                if matches!(child.try_wait(),Ok(None)) { let _=child.kill(); }
             }
             let _ = child.wait();
         }
@@ -105,7 +142,7 @@ mod tests {
     }
     #[test]
     fn empty_supervisor_stop_is_idempotent() {
-        let mut supervisor=Services { children: Vec::new() };
+        let mut supervisor=Services { children: Vec::new(), _instance: None };
         supervisor.stop();
         supervisor.stop();
     }
