@@ -30,12 +30,12 @@ def pallas_scan(dt,A,B,C,x,valid,*,initial_state=None,reset=None,interpret=False
         def kernel(d,a,b,c,u,m,r,initial,y,final):
             state = initial[0,:,:]
             def step(t,state):
-                active = m[0,t]
-                clear = r[0,t] & active
-                decay = jnp.exp(d[0,t,:,None]*a[:,:])
-                q = d[0,t,:,None]*b[0,t,None,:]*u[0,t,:,None]
+                active = m[0,t] != 0
+                clear = (r[0,t] != 0) & active
+                decay = jnp.exp(d[0,t,:][:,None]*a[:,:])
+                q = d[0,t,:][:,None]*b[0,t,:][None,:]*u[0,t,:][:,None]
                 state = jnp.where(active,jnp.where(clear,0.,decay*state)+q,state)
-                y[0,t,:] = jnp.sum(state*c[0,t,None,:],axis=-1)
+                y[0,t,:] = jnp.sum(state*c[0,t,:][None,:],axis=-1)
                 return state
             final[0,:,:] = lax.fori_loop(0,length,step,state)
         tile = 128
