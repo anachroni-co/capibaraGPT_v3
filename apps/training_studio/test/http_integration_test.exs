@@ -15,7 +15,7 @@ defmodule TrainingStudioWeb.HttpIntegrationTest do
     assert {:ok, %{status: 401}} = Req.get(base <> "/clusters", retry: false)
     conn = build_conn() |> put_req_header("authorization", "Basic " <> Base.encode64("operator:" <> password))
     {:ok, view, html} = live(conn, "/")
-    assert html =~ "simulated-slurm"
+    assert html =~ "marenostrum5"
     assert html =~ "ci-corpus"
     refute html =~ token
 
@@ -46,6 +46,11 @@ defmodule TrainingStudioWeb.HttpIntegrationTest do
     assert render_click(view, "status") =~ "RUNNING"
     assert render(view) =~ "Intento 2"
     assert render(view) =~ "1001"
+    assert render_click(view, "science_evidence") =~ "Registro científico HPC"
+    assert render_click(view, "science_ingest", %{"number" => "2"}) =~ "Sin evidencia"
+    assert render_click(view, "science_preview") =~ "SHA-256:"
+    assert render_click(view, "science_queue") =~ "Estado de publicación: PENDING"
+    assert render_click(view, "science_queue") =~ "Estado de publicación: PENDING"
     refute render(view) =~ token
   end
 end

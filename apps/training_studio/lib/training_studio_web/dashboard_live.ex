@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil)
     {:ok, if(connected?(socket), do: refresh(socket), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -32,6 +32,8 @@ defmodule TrainingStudioWeb.DashboardLive do
   end
 
   defp load_attempts(socket) do
+    id = (socket.assigns.selected || %{})["id"]
+    socket = if id != socket.assigns.science_experiment, do: assign(socket, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: id), else: socket
     socket = assign(socket, attempts: [], recovery_enabled: false, recovery_step: nil, confirm: nil)
     case socket.assigns.selected do
       %{"id" => id} ->
@@ -183,6 +185,48 @@ defmodule TrainingStudioWeb.DashboardLive do
       {:noreply, socket}
     end
   end
+  def handle_event("science_evidence", _, %{assigns: %{selected: %{"id" => id}}} = socket) do
+    case ApiClient.request(:get, "/experiments/#{id}/runtime-evidence") do
+      {:ok, %{"observations" => rows}} -> {:noreply, assign(socket, evidence: rows, science_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, science_error: e)}
+      _ -> {:noreply, assign(socket, science_error: "Respuesta inesperada")}
+    end
+  end
+
+  def handle_event("science_ingest", %{"number" => raw}, %{assigns: %{selected: %{"id" => id}}} = socket) do
+    case Integer.parse(raw) do
+      {number, ""} ->
+        if Enum.any?(socket.assigns.attempts, &(&1["number"] == number and is_binary(&1["job_id"]))) do
+          case ApiClient.request(:post, "/experiments/#{id}/attempts/#{number}/runtime-evidence") do
+            {:ok, %{"evidence" => nil}} -> {:noreply, assign(socket, science_error: "Sin evidencia en la ventana remota")}
+            {:ok, %{"evidence" => _}} -> handle_event("science_evidence", %{}, socket)
+            {:error, e} -> {:noreply, assign(socket, science_error: e)}
+            _ -> {:noreply, assign(socket, science_error: "Respuesta inesperada")}
+          end
+        else
+          {:noreply, socket}
+        end
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("science_preview", _, %{assigns: %{selected: %{"id" => id}}} = socket) do
+    case ApiClient.request(:get, "/experiments/#{id}/registry-export-v2") do
+      {:ok, %{"manifest" => manifest, "sha256" => sha} = snapshot} when is_map(manifest) and is_binary(sha) ->
+        {:noreply, assign(socket, scientific_snapshot: snapshot, publication: nil, science_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, scientific_snapshot: nil, publication: nil, science_error: e)}
+      _ -> {:noreply, assign(socket, scientific_snapshot: nil, publication: nil, science_error: "Respuesta inesperada")}
+    end
+  end
+
+  def handle_event("science_queue", _, %{assigns: %{selected: %{"id" => id}, scientific_snapshot: %{"sha256" => sha}}} = socket) do
+    case ApiClient.request(:post, "/experiments/#{id}/registry-queue-reviewed", socket.assigns.scientific_snapshot) do
+      {:ok, %{"sha256" => ^sha, "publication" => publication}} ->
+        {:noreply, assign(socket, publication: publication, science_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, science_error: e)}
+      _ -> {:noreply, assign(socket, science_error: "Recibo de cola inesperado")}
+    end
+  end
   def handle_event(_, _, socket), do: {:noreply, socket}
 
   def handle_info({:monitor_tick, generation}, socket) do
@@ -256,6 +300,24 @@ defmodule TrainingStudioWeb.DashboardLive do
           <span :if={a["parent_number"]}> · origen <%= a["parent_number"] %> / paso <%= a["checkpoint_step"] %></span>
         </article>
         <button :if={recovery_pending?(assigns)} phx-click="reconcile_recovery">Reconciliar recibo</button>
+        <section id="scientific-registry">
+          <h3>Registro científico HPC</h3>
+          <p>Observaciones por intento; no constituyen una certificación independiente.</p>
+          <p :if={@science_error} role="alert"><%= @science_error %></p>
+          <button phx-click="science_evidence">Consultar evidencias locales</button>
+          <div :for={a <- @attempts}>
+            <button :if={a["job_id"]} phx-click="science_ingest" phx-value-number={a["number"]}>Obtener evidencia intento <%= a["number"] %></button>
+          </div>
+          <details :if={@evidence != []}><summary>Evidencias almacenadas</summary><pre><%= Jason.encode!(@evidence, pretty: true) %></pre></details>
+          <button phx-click="science_preview">Preparar manifiesto v2</button>
+          <div :if={@scientific_snapshot}>
+            <p>SHA-256: <%= @scientific_snapshot["sha256"] %></p>
+            <details><summary>Revisar contenido científico</summary><pre><%= Jason.encode!(@scientific_snapshot["manifest"], pretty: true) %></pre></details>
+            <p>Solo se guarda en la cola SQLite el manifiesto revisado. No se publica en GitHub ni se ejecuta computación.</p>
+            <button phx-click="science_queue">Confirmar y guardar en cola local</button>
+          </div>
+          <p :if={@publication}>Estado de publicación: <%= @publication["state"] %></p>
+        </section>
         <pre><%= Jason.encode!(@selected["specification"], pretty: true) %></pre>
         <button :if={@selected["state"] == "DRAFT"} phx-click="ask" phx-value-action="submit">Enviar entrenamiento</button>
         <button :if={@selected["job_id"]} phx-click="status" disabled={recovery_pending?(assigns)}>Consultar SLURM</button>

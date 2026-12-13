@@ -5,10 +5,12 @@ from training.hpc.cluster_config import ClusterConfig
 from training.hpc.compute_provider import JobRef, JobState, JobStatus
 from services.training.api import create_app
 from services.training.experiment_service import ExperimentStore
+from services.training.sync_outbox import SyncOutbox
+from services.training.runtime_evidence import RuntimeEvidenceStore
 
 
 class SimulatedProvider:
-    name = "simulated-slurm"
+    name = "marenostrum5"
 
     def __init__(self):
         self.jobs = {}
@@ -24,6 +26,13 @@ class SimulatedProvider:
 
     def cancel(self, ref):
         self.jobs[ref.scheduler_id] = JobState.CANCELLED
+
+    def runtime_provenance(self, ref):
+        self.jobs[ref.scheduler_id]
+        return ""
+
+    def accounting(self, ref):
+        return {"elapsed_seconds":3600,"allocated_gpus":4,"allocated_gpu_hours":4.0}
 
     def checkpoints(self, ref):
         return [{"step": 20, "metadata_present": True, "restore_verified": False}]
@@ -46,4 +55,5 @@ def app_factory():
     return create_app(token=os.environ["TRAINING_API_TOKEN"],
                       store=ExperimentStore(db), profile=profile,
                       datasets={"ci-corpus": "/simulated/tokens"},
-                      provider_factory=lambda _: SimulatedProvider(), enable_remote_resume=True)
+                      provider_factory=lambda _: SimulatedProvider(), enable_remote_resume=True,
+                      sync_outbox=SyncOutbox(db), runtime_evidence=RuntimeEvidenceStore(db))

@@ -1,6 +1,8 @@
 """Private Training Studio control API. No GPU dependencies required."""
 from dataclasses import asdict
 import logging
+from collections import OrderedDict
+from threading import Lock
 from fastapi import Depends, FastAPI, HTTPException, Query
 from training.hpc.compute_provider import JobRef
 from training.hpc.experiment_config import ExperimentConfig
@@ -22,6 +24,8 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
                   dependencies=[Depends(require_token(token))],
                   docs_url=None, redoc_url=None, openapi_url=None)
     catalog = dict(datasets)
+    reviewed_previews = OrderedDict()
+    preview_lock = Lock()
 
     def resolve(ident):
         spec = ExperimentRequest.model_validate(store.get(ident)["specification"])
@@ -274,7 +278,29 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.get("/experiments/{ident}/registry-export-v2")
     def registry_export_v2(ident: str):
-        return snapshot_v2(ident)
+        envelope = snapshot_v2(ident)
+        with preview_lock:
+            key = (ident, envelope["sha256"])
+            reviewed_previews[key] = envelope
+            reviewed_previews.move_to_end(key)
+            while len(reviewed_previews) > 16:
+                reviewed_previews.popitem(last=False)
+        return envelope
+
+    @app.post("/experiments/{ident}/registry-queue-reviewed")
+    def registry_queue_reviewed(ident: str, envelope: dict):
+        get(ident)
+        if sync_outbox is None:
+            raise HTTPException(409, "Publication queue disabled")
+        sha = envelope.get("sha256")
+        if not isinstance(sha, str):
+            raise HTTPException(422, "Snapshot digest required")
+        with preview_lock:
+            original = reviewed_previews.get((ident, sha))
+        if original is None or envelope != original:
+            raise HTTPException(409, "Preview expired or changed; regenerate and review")
+        key = sync_outbox.enqueue(original)
+        return {"sha256": key, "publication": sync_outbox.status(key)}
 
     @app.post("/experiments/{ident}/registry-queue-v2")
     def registry_queue_v2(ident: str):
