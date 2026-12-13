@@ -59,3 +59,17 @@ def test_absent_evidence_not_fabricated(tmp_path):
     ident,store,r=sample(tmp_path)
     assert store.ingest(ident,1,"42","ordinary logs")==None
     assert store.list(ident)==[]
+
+
+def test_managed_manifest_binding(tmp_path):
+    import sqlite3
+    ident,store,r=sample(tmp_path)
+    with sqlite3.connect(store.path) as db:
+        spec=json.loads(db.execute("SELECT specification FROM attempts WHERE experiment_id=?",(ident,)).fetchone()[0])
+        spec["dataset_id"]="d"*64
+        db.execute("UPDATE attempts SET specification=? WHERE experiment_id=?",(json.dumps(spec),ident))
+    r.update(schema_version="1.1",dataset_manifest_sha256="e"*64,tokenizer_sha256="f"*64)
+    with pytest.raises(ValueError,match="manifest differs"):
+        store.ingest(ident,1,"42",line(r))
+    r["dataset_manifest_sha256"]="d"*64
+    assert store.ingest(ident,1,"42",line(r))["record"]==r

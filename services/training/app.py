@@ -26,12 +26,13 @@ def app_factory():
     transport = SSHClient(cfg["ssh_alias"])
     store, registry, _, catalog = configured_database(cfg)
     managed = None
+    lifecycle = None
     if cfg.get('managed_dataset_root'):
-        DatasetLifecycle(catalog, DatasetTransfer(catalog,transport,cfg['managed_dataset_root']))
+        lifecycle = DatasetLifecycle(catalog, DatasetTransfer(catalog,transport,cfg['managed_dataset_root']))
         managed = ManagedDatasets(catalog,cfg['managed_dataset_root'])
     return create_app(token=os.environ["CAPIBARA_TRAINING_TOKEN"],
         store=store, profile=profile,
-        datasets=cfg.get("datasets",{}), managed_datasets=managed,
+        datasets=cfg.get("datasets",{}), managed_datasets=managed, dataset_lifecycle=lifecycle,
         atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
         sync_outbox=SyncOutbox(store.path), budget_view=BudgetView(registry,profile), accounting_journal=AccountingJournal(store.path),
         profile_view=HPCProfileView(profile,transport,cfg.get("datasets",{})),

@@ -69,3 +69,18 @@ class RuntimeRecord(Evidence):
         if any(not re.fullmatch(r"[a-zA-Z0-9 ._+()-]{1,100}",k) for k in r.device_kinds):
             raise ValueError("Unexpected device kind")
         return self
+
+
+class ManagedRuntimeRecord(RuntimeRecord):
+    schema_version: Literal["1.1"]
+    dataset_manifest_sha256: str = Field(pattern=Hex64)
+    tokenizer_sha256: str = Field(pattern=Hex64)
+
+
+RuntimeObservation = ManagedRuntimeRecord | RuntimeRecord
+
+
+def validate_runtime_record(value):
+    if isinstance(value,dict) and value.get("schema_version")=="1.1":
+        return ManagedRuntimeRecord.model_validate(value)
+    return RuntimeRecord.model_validate(value)

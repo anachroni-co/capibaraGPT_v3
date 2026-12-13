@@ -61,3 +61,10 @@ def test_invalid_receipt_never_transfers_owner(tmp_path):
     with pytest.raises(ValueError):
         l.handoff(d)
     assert c.lookup(d)["owner"]=="local"
+
+
+def test_catalog_projection(tmp_path):
+    c,t,l,d,p=setup(tmp_path)
+    assert l.list()==[]
+    c.register("b"*64,1,"local",str(tmp_path/"dataset-manifest.json"))
+    assert l.list()==[{"digest":"b"*64,"owner":"local","state":"LOCAL"}]

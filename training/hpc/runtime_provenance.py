@@ -50,11 +50,16 @@ def collect_runtime(*,repo,cfg,dataset_sha256,model_config,process_count,
              "platform":cfg.platform,"process_count":process_count,
              "local_devices":local_devices,"global_devices":global_devices,
              "device_kinds":sorted(set(device_kinds))}
-    return {"schema_version":"1.0","source":source_identity(repo),
+    record={"schema_version":"1.0","source":source_identity(repo),
             "dataset_sha256":dataset_sha256,"dataset_digest_scope":"selected_token_shards_v1",
             "tokenizer_sha256":tokenizer_sha256,"runtime":runtime,"runtime_sha256":digest(runtime),
             "specification":specification,"model_config_sha256":digest(model_config),
             "provenance_status":"runtime_observed_not_attested"}
+    if cfg.dataset_manifest_sha256 is not None:
+        if tokenizer_sha256 is None:
+            raise ValueError("Managed dataset requires declared encoding identity")
+        record.update(schema_version="1.1",dataset_manifest_sha256=cfg.dataset_manifest_sha256)
+    return record
 
 
 def emit_runtime(record,stream):

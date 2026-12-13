@@ -2,14 +2,14 @@
 from typing import Literal
 from pydantic import Field, model_validator
 from .registry_schema import Evidence, Manifest, Metric, Checkpoint, Accounting
-from .runtime_schema import RuntimeRecord, Hex64
+from .runtime_schema import RuntimeObservation, Hex64
 from training.hpc.runtime_provenance import digest
 
 
 class AttemptEvidence(Evidence):
     attempt: int = Field(ge=1)
     job_id: str = Field(pattern=r"^[1-9][0-9]{0,31}$")
-    runtime: RuntimeRecord | None = None
+    runtime: RuntimeObservation | None = None
     runtime_sha256: str | None = Field(default=None, pattern=Hex64)
     metrics: list[Metric] | None = Field(default=None,max_length=500)
     checkpoints: list[Checkpoint] | None = Field(default=None,max_length=100)
@@ -54,6 +54,8 @@ class ManifestV2(Manifest):
             if jobs.get(o.attempt)!=o.job_id:
                 raise ValueError("Observation does not match attempt")
             if o.runtime is not None:
+                if o.runtime.schema_version=="1.1" and o.runtime.dataset_manifest_sha256!=self.specification.dataset_id:
+                    raise ValueError("Runtime dataset manifest mismatch")
                 actual=o.runtime.specification.model_dump()
                 expected=self.specification.model_dump(exclude={"dataset_id","nodes","minutes"})
                 if any(actual[k]!=v for k,v in expected.items()):

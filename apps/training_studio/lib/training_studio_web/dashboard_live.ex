@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil)
     {:ok, if(connected?(socket), do: refresh(socket), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -151,6 +151,12 @@ defmodule TrainingStudioWeb.DashboardLive do
     else
       {:noreply, socket |> assign(hpc_preflight: nil, hpc_error: nil)
         |> start_remote(:hpc_preflight, :post, "/hpc/preflight")}
+    end
+  end
+  def handle_event("dataset_lifecycle", _, socket) do
+    case ApiClient.request(:get, "/dataset-lifecycle") do
+      {:ok, result} -> {:noreply, assign(socket, dataset_lifecycle: result, dataset_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, dataset_lifecycle: nil, dataset_error: e)}
     end
   end
   def handle_event("budget", _, socket) do
@@ -412,6 +418,16 @@ defmodule TrainingStudioWeb.DashboardLive do
           <button type="submit">Estimar reserva</button>
         </form>
         <p :if={@budget_estimate}>Estimación: <%= gpu_hours(@budget_estimate["requested_gpu_minutes"]) %> GPU-h · <%= if @budget_estimate["fits"], do: "Dentro del presupuesto observado", else: "Presupuesto insuficiente o no conciliado" %>. No reserva recursos.</p>
+      </section>
+      <section id="dataset-lifecycle"><h2>Ciclo de vida de datasets</h2>
+        <button phx-click="dataset_lifecycle">Consultar catálogo local y GPFS</button>
+        <p :if={@dataset_error} role="alert"><%= @dataset_error %></p>
+        <div :if={@dataset_lifecycle}>
+          <p :if={!@dataset_lifecycle["enabled"]}>Modo gestionado deshabilitado.</p>
+          <table :if={@dataset_lifecycle["enabled"]}><thead><tr><th>SHA-256</th><th>Propietario</th><th>Estado</th></tr></thead>
+          <tbody><tr :for={d <- @dataset_lifecycle["datasets"]}><td><%= d["digest"] %></td><td><%= d["owner"] %></td><td><%= d["state"] %></td></tr></tbody></table>
+          <p>Consulta de solo lectura; no inicia transferencias ni elimina archivos.</p>
+        </div>
       </section>
       <section><h2>Nuevo experimento</h2>
         <form phx-submit="create">

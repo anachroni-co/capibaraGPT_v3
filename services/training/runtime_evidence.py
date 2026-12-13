@@ -2,7 +2,7 @@
 import json
 import sqlite3
 from contextlib import closing
-from .runtime_schema import RuntimeRecord
+from .runtime_schema import validate_runtime_record
 from training.hpc.runtime_provenance import digest, canonical
 
 
@@ -19,7 +19,7 @@ def parse_provenance(text):
             continue
         if set(obj)!={"kind","record","sha256"}:
             raise ValueError("Invalid provenance envelope")
-        record=RuntimeRecord.model_validate(obj["record"]).model_dump(mode="json",by_alias=True)
+        record=validate_runtime_record(obj["record"]).model_dump(mode="json",by_alias=True)
         if digest(record)!=obj["sha256"]:
             raise ValueError("Provenance digest mismatch")
         found[obj["sha256"]]=record
@@ -48,6 +48,8 @@ class RuntimeEvidenceStore:
             if row is None or row[0]!=job_id or not job_id:
                 raise ValueError("Evidence does not match confirmed attempt")
             spec=json.loads(row[1])
+            if record["schema_version"]=="1.1" and record["dataset_manifest_sha256"]!=spec["dataset_id"]:
+                raise ValueError("Observed dataset manifest differs from requested identity")
             actual=record["specification"]
             if any(actual[k]!=spec[k] for k in ("preset","seq_len","batch_per_device","accumulation","max_steps","save_every","seed","learning_rate","precision")):
                 raise ValueError("Observed specification differs")

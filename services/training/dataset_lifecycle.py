@@ -22,6 +22,14 @@ class DatasetLifecycle:
             row=db.execute("SELECT digest,source,destination,state,updated_at FROM dataset_handoffs WHERE digest=?",(digest,)).fetchone()
         return dict(zip(("digest","source","destination","state","updated_at"),row)) if row else None
 
+    def list(self,limit=50,offset=0):
+        with closing(sqlite3.connect(self.path)) as db:
+            rows=db.execute("""SELECT a.sha256,a.owner,COALESCE(h.state,'LOCAL')
+                FROM artifacts a LEFT JOIN dataset_handoffs h ON a.sha256=h.digest
+                WHERE a.locator LIKE '%/dataset-manifest.json'
+                ORDER BY a.sha256 LIMIT ? OFFSET ?""",(limit,offset)).fetchall()
+        return [dict(zip(("digest","owner","state"),row)) for row in rows]
+
     def stage(self,digest):
         if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest):
             raise ValueError("Invalid dataset identity")
