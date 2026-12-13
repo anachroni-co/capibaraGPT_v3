@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'models/litert_ssm.py'
+      - 'models/litert_quantized_dense.py'
+      - 'models/weight_quantization.py'
+      - 'tests/unit/test_litert_quantized_dense.py'
       - 'models/litert_mamba.py'
       - 'models/litert_transformer.py'
       - 'models/litert_backbone.py'
@@ -17,6 +20,9 @@ on:
     branches: [fix/canonical-core-stabilization]
     paths:
       - 'models/litert_ssm.py'
+      - 'models/litert_quantized_dense.py'
+      - 'models/weight_quantization.py'
+      - 'tests/unit/test_litert_quantized_dense.py'
       - 'models/litert_mamba.py'
       - 'models/litert_transformer.py'
       - 'models/litert_backbone.py'
@@ -43,4 +49,4 @@ jobs:
           python-version: '3.11'
       - run: pip install tensorflow-cpu==2.18.0 'jax[cpu]==0.4.38' flax==0.10.2 optax==0.2.4 pytest
       - run: python -c "import tensorflow as tf; print(tf.__version__)"
-      - run: python -m pytest -o addopts='' tests/unit/test_litert_ssm.py tests/unit/test_litert_mamba.py tests/unit/test_litert_transformer.py tests/unit/test_litert_backbone.py -v
+      - run: python -m pytest -o addopts='' tests/unit/test_litert_ssm.py tests/unit/test_litert_mamba.py tests/unit/test_litert_transformer.py tests/unit/test_litert_backbone.py tests/unit/test_litert_quantized_dense.py -v
