@@ -3,9 +3,10 @@ import pytest
 from models.quantized_transformer import QuantizedTransformer
 from models.weight_quantization import quantize_weight,dequantize_weight
 
+@pytest.mark.parametrize("cache_bits",[0,4,8])
 @pytest.mark.parametrize("mode",["mha","gqa","mqa","mla"])
 @pytest.mark.parametrize("bits",[4,8])
-def test_transformer(mode,bits):
+def test_transformer(mode,bits,cache_bits):
     rng=np.random.default_rng(42)
     h,H,D,I,R=16,4,4,24,6
     K={"mha":4,"gqa":2,"mqa":1,"mla":1}[mode]
@@ -29,7 +30,7 @@ def test_transformer(mode,bits):
     m,n={"FlaxRMSNorm_0":norm(h)},{"FlaxRMSNorm_0":norm(h)}
     for i,shape in enumerate([(h,I),(h,I),(I,h)]):
         m[f"Dense_{i}"],n[f"Dense_{i}"]=pair(*shape)
-    kw=dict(hidden_size=h,num_heads=H,capacity=3,max_seq_len=8,sliding=True)
+    kw=dict(hidden_size=h,num_heads=H,capacity=3,max_seq_len=8,sliding=True,cache_bits=cache_bits,block_size=2)
     kw.update(mla_rank=R) if mode=="mla" else kw.update(num_kv_heads=K)
     f,g=[QuantizedTransformer({name:u,"FlaxSlimMLP_0":v},**kw) for u,v in [(a,m),(b,n)]]
     s,t=f.init_state(2),g.init_state(2)
@@ -38,6 +39,10 @@ def test_transformer(mode,bits):
         y,s=f.step(x,s)
         z,t=g.step(x,t)
         np.testing.assert_allclose(y,z,atol=2e-6,rtol=2e-5)
-        for u,v in zip(s[:2],t[:2]): np.testing.assert_allclose(u,v,atol=2e-6,rtol=2e-5)
+        for u,v in zip(s[:2],t[:2]):
+            if cache_bits:
+                np.testing.assert_array_equal(u.codes,v.codes)
+                np.testing.assert_allclose(u.scales,v.scales,atol=2e-6,rtol=2e-5)
+            else: np.testing.assert_allclose(u,v,atol=2e-6,rtol=2e-5)
         assert t[2]==i+1
     with pytest.raises(ValueError,match="overflow"): g.step(x,t)
