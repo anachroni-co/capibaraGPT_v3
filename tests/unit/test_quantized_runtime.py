@@ -3,9 +3,15 @@ import pytest
 from models.quantized_runtime import QuantizedHybridRuntime
 from models.quantized_checkpoint import save_checkpoint,load_checkpoint
 
+@pytest.mark.parametrize("backend",["numpy","litert"])
 @pytest.mark.parametrize("tied",[True,False])
 @pytest.mark.parametrize("bits",[4,8])
-def test_runtime(tmp_path,tied,bits):
+def test_runtime(tmp_path,tied,bits,backend):
+    kwargs={}
+    if backend=='litert':
+        pytest.importorskip('tensorflow')
+        from models.litert_dense_backend import LiteRTDenseBackend
+        kwargs['dense_backend']=LiteRTDenseBackend(row_block=8)
     rng=np.random.default_rng(42)
     h,d,n,k,v=8,16,3,4,32
     def w(*s): return rng.normal(0,.1,s).astype(np.float32)
@@ -19,7 +25,7 @@ def test_runtime(tmp_path,tied,bits):
     if not tied: p["lm_head"]=dense(h,v)
     c=dict(hidden_size=h,vocab_size=v,num_layers=2,max_seq_len=8,ssm_layers=[0],num_heads=2,num_kv_heads=1,mamba_d_state=n,mamba_d_conv=k,tie_embeddings=tied)
     root=save_checkpoint(tmp_path/"bundle",p,model_config=c,source_revision="test",group_size=8,default_bits=bits)
-    a=QuantizedHybridRuntime.from_checkpoint(root,capacity=3,sliding=True)
+    a=QuantizedHybridRuntime.from_checkpoint(root,capacity=3,sliding=True,**kwargs)
     b=QuantizedHybridRuntime(load_checkpoint(root)[0],c,capacity=3,sliding=True)
     ids=np.array([[1,2,3,4,5]])
     np.testing.assert_allclose(a.prefill(ids),b.prefill(ids),rtol=2e-5,atol=2e-6)
