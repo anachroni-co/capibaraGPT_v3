@@ -15,7 +15,7 @@ def test_estimated_cost():
     assert r["estimated_gpu_hours_per_million_tokens"]==8*1_000_000/(1000*3600)
 
 
-def test_unknown_tokenizer_blocks_overlay():
+def test_missing_encoding_evidence_blocks_overlay():
     result=comparability([row(tokenizer=None),row(tokenizer=None)])
     assert not result["loss_overlay_allowed"]
     assert result["reason"]=="missing_dataset_or_tokenizer_evidence"
