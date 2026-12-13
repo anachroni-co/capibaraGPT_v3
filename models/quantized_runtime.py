@@ -64,6 +64,7 @@ class QuantizedHybridRuntime:
     def reset(self):
         self.states=[layer.init_state(self.batch) for layer in self.layers]
         self.position=0
+        self.requantizations=0
 
     def step(self,tokens):
         ids=np.asarray(tokens)
@@ -115,30 +116,54 @@ class QuantizedHybridRuntime:
             return x.nbytes if isinstance(x,np.ndarray) else 0
         return {"parameters":size(self.params),"cache":size(self.states)}
 
-    def plan_memory(self,budget_bytes,*,target_window,min_window=1,allow_sliding=False,reserve_bytes=0):
-        """Logical persistent budget only; FP32 cache in this backend."""
-        if self.cache_bits: raise ValueError("Compressed cache planning requires precision migration support")
-        from models.cama_policy import select_policy
-        if reserve_bytes<0 or target_window>self.limit:
-            raise ValueError("Invalid memory request")
-        fixed=self.logical_bytes()["parameters"]+reserve_bytes
-        slope=0
+    def _memory_cost(self,capacity,bits):
+        from models.cache_quantization import logical_bytes
+        fixed=self.logical_bytes()["parameters"]
+        kv=0
         for layer,state in zip(self.layers,self.states):
             if isinstance(layer,QuantizedTransformer):
-                slope+=sum(a.nbytes//self.capacity for a in state[:2])
+                for buf,width in zip(state[:2],(layer.R or layer.D,layer.D)):
+                    shape=(buf.codes.shape if self.cache_bits else buf.shape)
+                    shape=(*shape[:2],capacity,width)
+                    kv+=logical_bytes(shape,bits) if bits else int(np.prod(shape))*4
             else:
                 fixed+=sum(a.nbytes for a in state)
-        return select_policy(lambda capacity,bits: fixed+slope*capacity,budget_bytes,
-                             target_window=target_window,min_window=min_window,
-                             allowed_bits=(0,),allow_sliding=allow_sliding)
+        return fixed,kv
 
-    def apply_memory_policy(self,policy,*,allow_eviction=False,allow_requantization=False,migration_block=64):
+    def plan_memory(self,budget_bytes,*,target_window,min_window=1,allow_sliding=False,reserve_bytes=0,
+                    allowed_bits=None,prefer_context=True,allow_eviction=False,
+                    allow_requantization=False,max_requantizations=2,peak_budget_bytes=None):
+        from models.cama_policy import select_policy
+        if reserve_bytes<0 or target_window>self.limit or max_requantizations<0:
+            raise ValueError("Invalid memory request")
+        bits_options=tuple(allowed_bits) if allowed_bits is not None else (self.cache_bits,)
+        bits_options=tuple(b for b in bits_options if b==self.cache_bits or b==0 or not self.position or
+                           (allow_requantization and self.requantizations<max_requantizations))
+        if self.position>self.capacity:
+            target_window=min(target_window,self.capacity)
+            if not allow_sliding: raise ValueError("Cannot restore evicted history")
+        if not allow_eviction:
+            min_window=max(min_window,min(self.position,self.capacity))
+        if not allow_sliding: min_window=max(min_window,self.position)
+        _,old=self._memory_cost(self.capacity,self.cache_bits)
+        def cost(capacity,bits):
+            fixed,kv=self._memory_cost(capacity,bits)
+            persistent=fixed+kv+reserve_bytes
+            if peak_budget_bytes is not None and (capacity,bits)!=(self.capacity,self.cache_bits):
+                if persistent+old>peak_budget_bytes: return float("inf")
+            return persistent
+        return select_policy(cost,budget_bytes,target_window=target_window,min_window=min_window,
+                             allowed_bits=bits_options,allow_sliding=allow_sliding,prefer_context=prefer_context)
+
+    def apply_memory_policy(self,policy,*,allow_eviction=False,allow_requantization=False,migration_block=64,peak_budget_bytes=None,reserve_bytes=0,max_requantizations=2):
         """Transactional migration; old and new persistent buffers coexist until commit."""
         from copy import copy
         from models.cache_quantization import QuantizedBuffer,quantize,dequantize
         if policy.bits not in (0,4,8) or not 0<policy.capacity<=self.limit or migration_block<=0:
             raise ValueError("Unsupported memory policy")
-        if policy.bits!=self.cache_bits and policy.bits!=0 and self.position and not allow_requantization:
+        requant=bool(self.position and policy.bits!=self.cache_bits and policy.bits!=0)
+        if requant and self.requantizations>=max_requantizations: raise ValueError('Requantization limit exceeded')
+        if requant and not allow_requantization:
             raise ValueError("Requantization requires consent")
         if not policy.sliding and self.position>policy.capacity:
             raise ValueError("Fixed cache cannot hold position")
@@ -148,6 +173,12 @@ class QuantizedHybridRuntime:
             raise ValueError("Eviction requires consent")
         if start and (not policy.sliding or policy.capacity>self.capacity):
             raise ValueError("Cannot restore evicted history")
+        if reserve_bytes<0: raise ValueError('Invalid reserve')
+        if (policy.capacity,policy.bits,policy.sliding)==(self.capacity,self.cache_bits,self.sliding): return
+        fixed,kv=self._memory_cost(policy.capacity,policy.bits)
+        _,old=self._memory_cost(self.capacity,self.cache_bits)
+        if peak_budget_bytes is not None and fixed+kv+old+reserve_bytes>peak_budget_bytes:
+            raise ValueError('Migration peak budget exceeded')
         new=[]
         layers=[]
         for layer,state in zip(self.layers,self.states):
@@ -187,3 +218,4 @@ class QuantizedHybridRuntime:
         self.capacity=policy.capacity
         self.sliding=policy.sliding
         self.cache_bits=policy.bits
+        self.requantizations+=int(requant)
