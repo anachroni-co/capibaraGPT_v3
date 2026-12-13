@@ -194,11 +194,20 @@ defmodule TrainingStudioWeb.DashboardLive do
       _ -> {:noreply,socket}
     end
   end
+  def handle_event("cpu_reconcile_ask", %{"id" => raw}, socket) do
+    rows = get_in(socket.assigns.worker_status || %{}, ["queues","cpu","unresolved"]) || []
+    case Integer.parse(raw) do
+      {id, ""} ->
+        if Enum.any?(rows, &(&1["id"] == id)), do: {:noreply, assign(socket, worker_confirm: {id,"cpu-reconcile"})}, else: {:noreply,socket}
+      _ -> {:noreply,socket}
+    end
+  end
   def handle_event("worker_dismiss", _, socket), do: {:noreply, assign(socket, worker_confirm: nil)}
   def handle_event("worker_confirm", _, %{assigns: %{worker_confirm: {id,action}}} = socket) do
     body = if action == "resume", do: %{remote_stopped: true}, else: %{confirmed: true}
     socket = assign(socket, worker_confirm: nil)
-    case ApiClient.request(:post, "/workers/dataset/#{id}/#{action}", body) do
+    path = if action == "cpu-reconcile", do: "/workers/cpu/#{id}/reconcile", else: "/workers/dataset/#{id}/#{action}"
+    case ApiClient.request(:post, path, body) do
       {:ok, _} -> {:noreply, assign(socket, worker_status: nil, worker_error: nil, notice: "Operación aceptada; actualiza el estado de colas")}
       {:error, e} -> {:noreply, assign(socket, worker_error: e)}
     end
@@ -552,6 +561,7 @@ defmodule TrainingStudioWeb.DashboardLive do
             <h3><%= kind %></h3>
             <p :for={{state, count} <- queue["counts"]}><%= state %>: <%= count %></p>
             <div :for={task <- queue["unresolved"]}>Operación #<%= task["id"] %> · <%= task["state"] %>
+              <button :if={kind == "cpu"} phx-click="cpu_reconcile_ask" phx-value-id={task["id"]}>Recuperar resultados CPU</button>
               <button :if={kind == "dataset"} phx-click="worker_ask" phx-value-id={task["id"]} phx-value-action="reconcile">Recuperar recibo</button>
               <button :if={kind == "dataset" && @connectivity && @connectivity["remote_enabled"]} phx-click="worker_ask" phx-value-id={task["id"]} phx-value-action="resume">Autorizar reanudación</button>
             </div>
@@ -560,6 +570,7 @@ defmodule TrainingStudioWeb.DashboardLive do
         <div :if={@worker_confirm}>
           <p>Operación #<%= elem(@worker_confirm,0) %></p>
           <p :if={elem(@worker_confirm,1) == "resume"}>Confirma únicamente si has comprobado que la transferencia remota anterior terminó. El worker verificará los archivos existentes.</p>
+          <p :if={elem(@worker_confirm,1) == "cpu-reconcile"}>Verificar resultados completos del ledger sin repetir procesamiento.</p>
           <p :if={elem(@worker_confirm,1) == "reconcile"}>Recuperar solo un recibo persistido, sin conexión SSH.</p>
           <button phx-click="worker_confirm">Confirmar</button><button phx-click="worker_dismiss">Cancelar</button>
         </div>

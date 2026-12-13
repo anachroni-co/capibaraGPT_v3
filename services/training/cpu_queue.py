@@ -6,7 +6,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from .cpu_pipeline import inspect_inputs,prepare_text
-from .cpu_shards import prepare_shards
+from .cpu_shards import prepare_shards, file_digest, verify_dataset
+from .processing_ledger import operation_key
 from .worker_lock import worker_lock
 from .native_inputs import NativeInputs
 
@@ -54,7 +55,10 @@ class CPUQueue:
         for d in docs:
             self._file(self.documents,d)
         self._file(self.models,model)
-        request={"documents":docs,"model":model,"shard_tokens":shard_tokens,"revision":self.revision}
+        inputs=inspect_inputs([self._file(self.documents,d) for d in docs])
+        encoding=inspect_inputs([self._file(self.models,model)])[0]
+        request={"documents":docs,"model":model,"shard_tokens":shard_tokens,"revision":self.revision,
+                 "input_digests":[x['sha256'] for x in inputs],"model_sha256":encoding['sha256']}
         payload=json.dumps(request,sort_keys=True,separators=(",",":"))
         key=hashlib.sha256(payload.encode()).hexdigest()
         with closing(sqlite3.connect(self.path)) as db,db:
@@ -87,7 +91,10 @@ class CPUQueue:
             try:
                 paths=[self._file(self.documents,d) for d in request["documents"]]
                 model=self._file(self.models,request["model"])
-                corpus=prepare_text(inspect_inputs(paths),self.corpus_root,self.ledger,self.catalog,self.revision)
+                inputs=inspect_inputs(paths)
+                if 'input_digests' in request and ([x['sha256'] for x in inputs]!=request['input_digests'] or file_digest(model)!=request['model_sha256']):
+                    raise ValueError('Queued input content changed')
+                corpus=prepare_text(inputs,self.corpus_root,self.ledger,self.catalog,self.revision)
                 with closing(sqlite3.connect(self.path)) as db,db:
                     db.execute("UPDATE cpu_tasks SET corpus_sha256=? WHERE id=?",(corpus["sha256"],ident))
                 dataset=prepare_shards(corpus["sha256"],model,self.shard_root,self.ledger,self.catalog,self.revision,shard_tokens=request["shard_tokens"])
@@ -97,6 +104,52 @@ class CPUQueue:
                 with closing(sqlite3.connect(self.path)) as db,db:
                     db.execute("UPDATE cpu_tasks SET state='UNCERTAIN' WHERE id=? AND state='RUNNING'",(ident,))
                 raise
+            return ident
+
+    def _verified_receipt(self,key):
+        row=self.ledger.lookup(key)
+        if not row or row["target"]!="local_cpu" or row["state"]!="COMPLETED":
+            raise ValueError("No completed processing receipt")
+        artifact=self.catalog.lookup(row["output_sha256"])
+        if not artifact or artifact["owner"]!="local":
+            raise ValueError("Local canonical artifact required")
+        p=Path(artifact["locator"])
+        if p.is_symlink() or not p.is_file() or file_digest(p)!=row["output_sha256"]:
+            raise ValueError("Canonical artifact integrity mismatch")
+        return artifact
+
+    def reconcile_committed(self,ident):
+        """Recover only completed, content-bound ledger results; no processing."""
+        import sentencepiece as spm
+        with worker_lock(self.path):
+            with closing(sqlite3.connect(self.path)) as db:
+                row=db.execute("SELECT request,state,corpus_sha256 FROM cpu_tasks WHERE id=?",(ident,)).fetchone()
+            if not row or row[1] not in ("RUNNING","UNCERTAIN"):
+                raise ValueError("Unresolved CPU task required")
+            request=json.loads(row[0])
+            if request["revision"]!=self.revision or not request.get("input_digests") or not request.get("model_sha256"):
+                raise ValueError("Task lacks pinned input identity")
+            identity=hashlib.sha256(json.dumps(sorted(set(request["input_digests"]))).encode()).hexdigest()
+            corpus_key=operation_key(input_sha256=identity,operation="normalize_exact_dedup",
+                implementation_sha=self.revision,parameters={"format":"jsonl-v1","normalization":"NFC-LF-strip"})
+            corpus=self._verified_receipt(corpus_key)
+            if row[2] is not None and row[2]!=corpus["sha256"]:
+                raise ValueError("Corpus receipt mismatch")
+            dataset_key=operation_key(input_sha256=corpus["sha256"],operation="sentencepiece_shards",
+                implementation_sha=self.revision,parameters={"model_sha256":request["model_sha256"],
+                    "sentencepiece":spm.__version__,"shard_tokens":request["shard_tokens"],
+                    "model_vocab_size":32000,"format":"npy-int32-v1"})
+            dataset=self._verified_receipt(dataset_key)
+            manifest=verify_dataset(dataset["locator"])
+            if (manifest["corpus_sha256"],manifest["tokenizer_sha256"],manifest["implementation_sha"],
+                manifest["shard_tokens"],manifest["model_vocab_size"],manifest["sentencepiece_version"])!=(
+                corpus["sha256"],request["model_sha256"],self.revision,request["shard_tokens"],32000,spm.__version__):
+                raise ValueError("Dataset receipt mismatch")
+            with closing(sqlite3.connect(self.path)) as db,db:
+                db.execute("BEGIN IMMEDIATE")
+                if db.execute("""UPDATE cpu_tasks SET state='COMPLETED',corpus_sha256=?,dataset_sha256=?
+                    WHERE id=? AND state IN ('RUNNING','UNCERTAIN')""",(corpus["sha256"],dataset["sha256"],ident)).rowcount!=1:
+                    raise ValueError("Task state changed")
             return ident
 
 

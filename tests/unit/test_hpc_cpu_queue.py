@@ -42,3 +42,60 @@ def test_failure_blocks_reexecution(tmp_path):
     assert q.list()[0]["state"]=="UNCERTAIN"
     with pytest.raises(ValueError):
         q.run_one()
+
+
+def test_changed_input_creates_distinct_request(tmp_path):
+    q=setup(tmp_path)
+    a=q.enqueue(["doc"],"model",100)
+    q.documents["doc"] = str(tmp_path/"doc.txt")
+    (tmp_path/"doc.txt").write_text("different")
+    b=q.enqueue(["doc"],"model",100)
+    assert a["id"]!=b["id"]
+
+
+def test_reconcile_requires_completed_receipts(tmp_path):
+    import sqlite3
+    q=setup(tmp_path)
+    ident=q.enqueue(["doc"],"model",100)["id"]
+    with sqlite3.connect(q.path) as db:
+        db.execute("UPDATE cpu_tasks SET state='UNCERTAIN' WHERE id=?",(ident,))
+    with pytest.raises(ValueError,match="completed processing receipt"):
+        q.reconcile_committed(ident)
+    assert q.list()[0]["state"]=="UNCERTAIN"
+
+
+def test_reconcile_verified_results_without_reprocessing(tmp_path):
+    import sqlite3,json,hashlib
+    import numpy as np
+    import sentencepiece as spm
+    from services.training.processing_ledger import operation_key
+    from services.training.cpu_shards import file_digest
+    q=setup(tmp_path)
+    ident=q.enqueue(["doc"],"model",100)["id"]
+    request=q.list()[0]["request"]
+    corpus=tmp_path/"corpus.jsonl"
+    corpus.write_text('{"text":"hello"}\n')
+    sha=file_digest(corpus)
+    q.catalog.register(sha,corpus.stat().st_size,"local",str(corpus))
+    identity=hashlib.sha256(json.dumps(sorted(set(request["input_digests"]))).encode()).hexdigest()
+    k=operation_key(input_sha256=identity,operation="normalize_exact_dedup",implementation_sha=q.revision,parameters={"format":"jsonl-v1","normalization":"NFC-LF-strip"})
+    q.ledger.claim(k,"local_cpu")
+    q.ledger.complete(k,"local_cpu",sha)
+    bundle=tmp_path/"bundle"
+    bundle.mkdir()
+    shard=bundle/"shard_00000.npy"
+    np.save(shard,np.array([2,4,3],dtype=np.int32))
+    manifest=bundle/"dataset-manifest.json"
+    manifest.write_text(json.dumps({"schema_version":"1.0","corpus_sha256":sha,"tokenizer_sha256":request["model_sha256"],"implementation_sha":q.revision,"sentencepiece_version":spm.__version__,"shard_tokens":100,"model_vocab_size":32000,"vocab_size":32,"total_tokens":3,"shards":[{"name":shard.name,"sha256":file_digest(shard),"size_bytes":shard.stat().st_size,"tokens":3}]}))
+    d=file_digest(manifest)
+    q.catalog.register(d,manifest.stat().st_size,"local",str(manifest))
+    k=operation_key(input_sha256=sha,operation="sentencepiece_shards",implementation_sha=q.revision,parameters={"model_sha256":request["model_sha256"],"sentencepiece":spm.__version__,"shard_tokens":100,"model_vocab_size":32000,"format":"npy-int32-v1"})
+    q.ledger.claim(k,"local_cpu")
+    q.ledger.complete(k,"local_cpu",d)
+    with sqlite3.connect(q.path) as db:
+        db.execute("UPDATE cpu_tasks SET state='UNCERTAIN' WHERE id=?",(ident,))
+    with patch("services.training.cpu_queue.prepare_text") as normal,patch("services.training.cpu_queue.prepare_shards") as encode:
+        assert q.reconcile_committed(ident)==ident
+        normal.assert_not_called()
+        encode.assert_not_called()
+    assert q.list()[0]["dataset_sha256"]==d
