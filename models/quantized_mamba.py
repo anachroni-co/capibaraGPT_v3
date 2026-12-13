@@ -1,6 +1,6 @@
 """CPU reference Mamba step using packed input/output projections."""
 import numpy as np
-from models.quantized_dense import dense_from_params
+from models.quantized_dense import dense
 from models.cpu_scan import recurrent_step
 from models.weight_quantization import PackedWeight
 
@@ -8,10 +8,11 @@ def silu(x):
     return x * np.exp(-np.logaddexp(np.float32(0), -x))
 
 class QuantizedMamba:
-    def __init__(self, params, *, hidden_size, d_state, d_conv=4, expand=2, rms_norm_eps=1e-5):
+    def __init__(self, params, *, hidden_size, d_state, d_conv=4, expand=2, rms_norm_eps=1e-5,dense_backend=dense):
         h,n,k,d = hidden_size,d_state,d_conv,hidden_size*expand
         if min(h,n,k,d,expand)<=0 or not np.isfinite(rms_norm_eps) or rms_norm_eps<=0:
             raise ValueError("Invalid dimensions")
+        self.project=lambda x,p: dense_backend(x,p['kernel'],p.get('bias'))
         self.h,self.n,self.k,self.d,self.eps = h,n,k,d,rms_norm_eps
         def weight(value,shape,packed=False):
             if isinstance(value,PackedWeight):
@@ -59,15 +60,15 @@ class QuantizedMamba:
             raise ValueError("Invalid mask")
         x=np.where(valid[:,None],x,0.)
         norm=self.norm*x/np.sqrt(np.mean(x*x,axis=-1,keepdims=True)+self.eps)
-        u,z=np.split(dense_from_params(norm,self.projections[0]),2,axis=-1)
+        u,z=np.split(self.project(norm,self.projections[0]),2,axis=-1)
         u=np.where(valid[:,None],u,0.)
         history=np.where((valid&reset)[:,None,None],0.,history)
         window=np.concatenate((history,u[:,None,:]),axis=1)
         conv=np.sum(window*self.conv,axis=1,dtype=np.float32)+self.bias
         history=np.where(valid[:,None,None],window[:,1:,:],history)
         conv=silu(np.where(valid[:,None],conv,0.))
-        raw,b,c=np.split(dense_from_params(conv,self.projections[1]),[1,1+self.n],axis=-1)
-        dt=np.logaddexp(np.float32(0),dense_from_params(raw,self.projections[2]))
+        raw,b,c=np.split(self.project(conv,self.projections[1]),[1,1+self.n],axis=-1)
+        dt=np.logaddexp(np.float32(0),self.project(raw,self.projections[2]))
         y,state=recurrent_step(dt,self.a,b,c,conv,state,valid,reset)
-        out=dense_from_params((y+conv*self.skip)*silu(z),self.projections[3])+x
+        out=self.project((y+conv*self.skip)*silu(z),self.projections[3])+x
         return np.where(valid[:,None],out,0.),(state,history)
