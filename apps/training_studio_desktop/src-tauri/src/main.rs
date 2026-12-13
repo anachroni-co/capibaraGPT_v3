@@ -28,11 +28,43 @@ fn main() {
                 .on_navigation(permitted_navigation)
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                 .build()?;
+            let handle=app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let state=handle.state::<Mutex<Option<supervisor::Services>>>();
+                match state.lock() {
+                    Ok(mut guard) => match guard.as_mut() {
+                        Some(services) => services.poll_worker(),
+                        None => break,
+                    },
+                    Err(_) => break,
+                };
+            });
             Ok(())
+        })
+        .on_window_event(|window,event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state=window.state::<Mutex<Option<supervisor::Services>>>();
+                match state.lock() {
+                    Ok(mut guard) => {
+                        if let Some(services)=guard.as_mut() {
+                            if !services.can_exit() { api.prevent_close(); }
+                        }
+                    }
+                    Err(_) => api.prevent_close(),
+                };
+            }
         })
         .build(tauri::generate_context!())
         .expect("Training Studio desktop failed")
         .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                if let Ok(mut state)=app.state::<Mutex<Option<supervisor::Services>>>().lock() {
+                    if let Some(services)=state.as_mut() {
+                        if !services.can_exit() { api.prevent_exit(); }
+                    }
+                } else { api.prevent_exit(); }
+            }
             if let tauri::RunEvent::Exit = event {
                 if let Ok(mut services) = app.state::<Mutex<Option<supervisor::Services>>>().lock() {
                     services.take();

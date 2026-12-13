@@ -51,3 +51,18 @@ Readiness sends credentials over loopback HTTP; a port-binding race remains.
 External-service mode is unchanged. No worker supervision or process-tree
 termination yet, and no active-transfer-safe shutdown claim. Build generates
 a placeholder PNG for development; actual installer branding is pending.
+
+
+## Opt-in automatic local worker dispatch
+Set CAPIBARA_DESKTOP_WORKERS=1 together with supervised mode. The supervisor
+starts at most one one-shot dispatcher at a time, polls every three seconds
+after exit, and pauses on a nonzero process exit. The dispatcher selects
+only explicitly queued operations, prioritizes dataset transfers, and
+blocks both queues when either contains RUNNING/UNCERTAIN. Existing
+worker locks remain authoritative; no scheduler submissions or retries.
+Normal window close/exit is vetoed while the owned dispatcher is alive;
+request close again after it completes. Closing pauses further dispatch.
+Forced OS termination and externally launched workers are not protected.
+The feature remains experimental until desktop CI and native runtime tests
+pass. Worker status/error presentation and cross-process SSH limits remain
+pending. A BLOCKED dispatcher performs no work, although polling continues.

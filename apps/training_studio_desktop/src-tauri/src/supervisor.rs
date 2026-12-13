@@ -24,6 +24,10 @@ fn require_free(port: u16) -> io::Result<()> {
 pub struct Services {
     children: Vec<Child>,
     _instance: Option<std::fs::File>,
+    worker: Option<Child>,
+    worker_config: Option<(PathBuf,PathBuf,PathBuf)>,
+    worker_paused: bool,
+    next_poll: Instant,
 }
 
 impl Services {
@@ -54,7 +58,9 @@ impl Services {
         let client = reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(2)).build().map_err(|_| invalid("Cannot initialize local HTTP client"))?;
         let password = env::var("STUDIO_PASSWORD").map_err(|_| invalid("Missing operator credential"))?;
-        let mut services = Self { children: Vec::new(), _instance: Some(lock) };
+        let mut services = Self { children: Vec::new(), _instance: Some(lock), worker: None,
+            worker_config: if env::var("CAPIBARA_DESKTOP_WORKERS").as_deref()==Ok("1") { Some((python.clone(),repo.clone(),profile.clone())) } else { None },
+            worker_paused: false, next_poll: Instant::now() };
         require_free(8890)?;
         require_free(4001)?;
         let token = env::var("CAPIBARA_TRAINING_TOKEN").map_err(|_| invalid("Missing API credential"))?;
@@ -107,6 +113,44 @@ impl Services {
         }
     }
 
+    pub fn poll_worker(&mut self) {
+        if let Some(worker)=self.worker.as_mut() {
+            match worker.try_wait() {
+                Ok(Some(status)) => {
+                    self.worker.take();
+                    if !status.success() { self.worker_paused=true; }
+                    self.next_poll=Instant::now()+Duration::from_secs(3);
+                }
+                Ok(None) => return,
+                Err(_) => { self.worker_paused=true; return; }
+            }
+        }
+        if self.worker_paused || Instant::now()<self.next_poll { return; }
+        if self.children.iter_mut().any(|c| !matches!(c.try_wait(),Ok(None))) {
+            self.worker_paused=true;
+            return;
+        }
+        if let Some((python,repo,profile))=&self.worker_config {
+            match Command::new(python).current_dir(repo)
+                .args(["-m","services.training.local_dispatcher"])
+                .env("CAPIBARA_TRAINING_PROFILE",profile)
+                .env_remove("CAPIBARA_TRAINING_TOKEN").env_remove("TRAINING_API_TOKEN")
+                .env_remove("STUDIO_PASSWORD").env_remove("SECRET_KEY_BASE")
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+                Ok(child) => self.worker=Some(child),
+                Err(_) => self.worker_paused=true,
+            }
+        }
+    }
+
+    pub fn can_exit(&mut self) -> bool {
+        self.worker_paused=true;
+        match self.worker.as_mut().map(|w| w.try_wait()) {
+            None | Some(Ok(Some(_))) => { self.worker.take(); true }
+            _ => false,
+        }
+    }
+
     pub fn stop(&mut self) {
         for child in self.children.iter_mut().rev() {
             if matches!(child.try_wait(), Ok(None)) {
@@ -142,7 +186,7 @@ mod tests {
     }
     #[test]
     fn empty_supervisor_stop_is_idempotent() {
-        let mut supervisor=Services { children: Vec::new(), _instance: None };
+        let mut supervisor=Services { children: Vec::new(), _instance: None, worker: None, worker_config: None, worker_paused: false, next_poll: Instant::now() };
         supervisor.stop();
         supervisor.stop();
     }
