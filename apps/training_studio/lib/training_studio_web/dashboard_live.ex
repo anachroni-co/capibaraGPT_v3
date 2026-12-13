@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil)
     {:ok, if(connected?(socket), do: socket |> refresh() |> load_connectivity(), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -185,6 +185,12 @@ defmodule TrainingStudioWeb.DashboardLive do
   def handle_event("connectivity_enable", _, socket), do: {:noreply, socket}
   def handle_event("connectivity_disable", _, socket) do
     {:noreply, change_connectivity(socket, false)}
+  end
+  def handle_event("worker_status", _, socket) do
+    case ApiClient.request(:get, "/workers/status") do
+      {:ok, result} -> {:noreply, assign(socket, worker_status: result, worker_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, worker_status: nil, worker_error: e)}
+    end
   end
   def handle_event("cpu_options", _, socket) do
     case ApiClient.request(:get, "/cpu/options") do
@@ -517,6 +523,19 @@ defmodule TrainingStudioWeb.DashboardLive do
           <p>El modo offline no cancela trabajos SLURM ni operaciones SSH ya iniciadas.</p>
         </div>
         <p :if={@connectivity && @connectivity["scope"] != "local_controller"}>Política no gestionada en este despliegue.</p>
+      </section>
+      <section id="worker-status"><h2>Estado operativo local</h2>
+        <button phx-click="worker_status">Actualizar estado de colas</button>
+        <p :if={@worker_error} role="alert"><%= @worker_error %></p>
+        <div :if={@worker_status}>
+          <p :if={@worker_status["dispatch_blocked"]}>Hay operaciones sin resolver. No se debe repetir una tarea incierta automáticamente.</p>
+          <p>Estado persistido en SQLite; no demuestra que un proceso siga vivo.</p>
+          <article :for={{kind, queue} <- @worker_status["queues"]}>
+            <h3><%= kind %></h3>
+            <p :for={{state, count} <- queue["counts"]}><%= state %>: <%= count %></p>
+            <p :for={task <- queue["unresolved"]}>Operación #<%= task["id"] %> · <%= task["state"] %></p>
+          </article>
+        </div>
       </section>
       <section id="cpu-preparation"><h2>Preparación CPU local</h2>
         <button phx-click="cpu_options">Consultar entradas autorizadas</button>

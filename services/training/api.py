@@ -8,6 +8,7 @@ from training.hpc.compute_provider import JobRef
 from training.hpc.experiment_config import ExperimentConfig
 from training.hpc.providers.marenostrum5 import Allocation
 from .authentication import require_token
+from .worker_status import worker_status
 from .schemas import ExperimentRequest, RecoveryRequest
 from .metrics_service import parse_metrics
 from .experiment_analysis import summarize
@@ -140,6 +141,10 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
             return {"task_id":dataset_queue.enqueue(digest,action),"state":"QUEUED"}
         except ValueError:
             raise HTTPException(409,"Dataset operation rejected") from None
+
+    @app.get("/workers/status")
+    def local_worker_status():
+        return worker_status(store.path)
 
     @app.get("/cpu/options")
     def cpu_options():
