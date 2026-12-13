@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil)
     {:ok, if(connected?(socket), do: refresh(socket), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -93,6 +93,9 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   defp apply_remote(socket, :reconcile_accounting, {:ok, {:ok, result}}) when is_map(result),
     do: assign(socket, accounting: result, monitor_error: nil)
+  defp apply_remote(socket, :hpc_preflight, {:ok, {:ok, result}}) when is_map(result),
+    do: assign(socket, hpc_preflight: result, hpc_error: nil)
+  defp apply_remote(socket, :hpc_preflight, _), do: assign(socket, hpc_preflight: nil, hpc_error: "Diagnóstico no disponible")
   defp apply_remote(socket, :metrics, {:ok, {:ok, %{"points" => points}}}) when is_list(points),
     do: assign(socket, metrics: points, monitor_error: nil)
   defp apply_remote(socket, :logs, {:ok, {:ok, %{"text" => text}}}) when is_binary(text),
@@ -131,6 +134,20 @@ defmodule TrainingStudioWeb.DashboardLive do
           {:noreply, socket}
         end
       _ -> {:noreply, socket}
+    end
+  end
+  def handle_event("hpc_profile", _, socket) do
+    case ApiClient.request(:get, "/hpc/profile") do
+      {:ok, result} -> {:noreply, assign(socket, hpc_profile: result, hpc_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, hpc_profile: nil, hpc_error: e)}
+    end
+  end
+  def handle_event("hpc_preflight", _, socket) do
+    if socket.assigns.remote_task do
+      {:noreply, socket}
+    else
+      {:noreply, socket |> assign(hpc_preflight: nil, hpc_error: nil)
+        |> start_remote(:hpc_preflight, :post, "/hpc/preflight")}
     end
   end
   def handle_event("budget", _, socket) do
@@ -346,6 +363,17 @@ defmodule TrainingStudioWeb.DashboardLive do
       <section><h2>Infraestructura</h2>
         <article :for={c <- @clusters}><strong><%= c["id"] %></strong> · hasta <%= c["max_nodes"] %> nodos · <%= c["max_minutes"] %> min por trabajo</article>
         <p>Catálogo configurado; no implica conexión verificada.</p>
+        <button phx-click="hpc_profile">Consultar perfil HPC</button>
+        <button phx-click="hpc_preflight" disabled={@remote_task != nil}>Diagnosticar conexión HPC</button>
+        <p :if={@hpc_error} role="alert"><%= @hpc_error %></p>
+        <div :if={@hpc_profile}>
+          <p>Alias SSH: <%= @hpc_profile["ssh_alias"] %> · configuración de solo lectura</p>
+          <details><summary>Cuenta, partición, límites y rutas</summary><pre><%= Jason.encode!(@hpc_profile["cluster"], pretty: true) %></pre></details>
+        </div>
+        <div :if={@hpc_preflight}>
+          <p :for={check <- @hpc_preflight["checks"]}><%= check["check"] %>: <%= check["status"] %></p>
+          <p>Diagnóstico de solo lectura; no autoriza envíos ni verifica cuenta/QoS.</p>
+        </div>
       </section>
       <section id="hpc-budget"><h2>Presupuesto HPC</h2>
         <p>Reservas acumuladas locales; no es el saldo oficial BSC ni consumo efectivo.</p>

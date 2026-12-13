@@ -59,6 +59,9 @@ MUTANTS = [
     ("nonterminal-accounting", "services/training/accounting_journal.py",
      "observed.state not in TERMINAL or ", "",
      "tests/unit/test_hpc_accounting_journal.py"),
+    ("hpc-partition-identity", "services/training/hpc_profile_view.py",
+     'p.partition in [line.strip().rstrip("*") for line in output.splitlines()]', "True",
+     "tests/unit/test_hpc_profile_view.py"),
 ]
 
 

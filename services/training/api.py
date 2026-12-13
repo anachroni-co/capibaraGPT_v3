@@ -18,7 +18,7 @@ from .registry_export_v2 import export_v2, collect_attempt
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -72,6 +72,18 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
             return budget_view.estimate(nodes,minutes)
         except ValueError:
             raise HTTPException(422,"Allocation exceeds profile") from None
+
+    @app.get("/hpc/profile")
+    def hpc_profile():
+        if profile_view is None:
+            raise HTTPException(409,"Profile view unavailable")
+        return profile_view.describe()
+
+    @app.post("/hpc/preflight")
+    def hpc_preflight():
+        if profile_view is None:
+            raise HTTPException(409,"Profile view unavailable")
+        return profile_view.preflight()
 
     @app.get("/datasets")
     def dataset_list():
