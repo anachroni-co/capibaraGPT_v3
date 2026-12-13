@@ -71,6 +71,9 @@ MUTANTS = [
     ("remote-shard-conflict", "services/training/dataset_transfer.py",
      "if result.split()[0:1]!=[expected]:", "if False:",
      "tests/unit/test_hpc_dataset_transfer.py"),
+    ("handoff-reverification", "services/training/dataset_lifecycle.py",
+     "receipt=self.transfer.stage(digest,verify_only=True)", 'receipt={"verified":True,"manifest_sha256":digest,"remote_manifest":row["destination"]}',
+     "tests/unit/test_hpc_dataset_lifecycle.py"),
 ]
 
 

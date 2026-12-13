@@ -63,3 +63,11 @@ def test_extra_file_blocks_verification(tmp_path):
     with pytest.raises(ValueError,match="inventory"):
         m.stage(d)
     assert c.lookup(d)["owner"]=="local"
+
+def test_verify_only_never_uploads(tmp_path):
+    d,c,t,m=setup(tmp_path)
+    with pytest.raises(ValueError,match="missing during handoff"):
+        m.stage(d,verify_only=True)
+    assert t.uploads==0
+    m.stage(d)
+    assert m.stage(d,verify_only=True)["uploaded_files"]==0

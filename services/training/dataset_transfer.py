@@ -22,7 +22,7 @@ class DatasetTransfer:
             raise ValueError("Remote file digest conflict")
         return True
 
-    def stage(self,digest):
+    def stage(self,digest, *, verify_only=False):
         if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest):
             raise ValueError("Invalid manifest digest")
         artifact=self.catalog.lookup(digest)
@@ -33,12 +33,17 @@ class DatasetTransfer:
             raise ValueError("Manifest integrity mismatch")
         manifest=verify_dataset(manifest_path)
         destination=f"{self.root}/{digest}"
-        self.transport.run(["sh","-c",'test -d "$1" && test ! -L "$1" && (mkdir -m 700 -- "$2" || test -d "$2") && test ! -L "$2"',"sh",self.root,destination])
+        if verify_only:
+            self.transport.run(["sh","-c",'test -d "$1" && test ! -L "$1" && test -d "$2" && test ! -L "$2"',"sh",self.root,destination])
+        else:
+            self.transport.run(["sh","-c",'test -d "$1" && test ! -L "$1" && (mkdir -m 700 -- "$2" || test -d "$2") && test ! -L "$2"',"sh",self.root,destination])
         entries=[(e["name"],e["sha256"]) for e in manifest["shards"]]+[("dataset-manifest.json",digest)]
         uploaded=0
         for name,sha in entries:
             target=f"{destination}/{name}"
             if not self._inspect(target,sha):
+                if verify_only:
+                    raise ValueError("Remote file missing during handoff")
                 self.transport.upload_file_new(target,manifest_path.parent/name)
                 uploaded+=1
                 if not self._inspect(target,sha):
