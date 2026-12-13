@@ -13,6 +13,9 @@ from .sync_outbox import SyncOutbox
 from .budget_view import BudgetView
 from .accounting_journal import AccountingJournal
 from .hpc_profile_view import HPCProfileView
+from .managed_datasets import ManagedDatasets
+from .dataset_lifecycle import DatasetLifecycle
+from .dataset_transfer import DatasetTransfer
 
 
 def app_factory():
@@ -21,12 +24,16 @@ def app_factory():
     if profile.total_gpu_minutes is None:
         raise ValueError("Configure total_gpu_minutes before enabling submissions")
     transport = SSHClient(cfg["ssh_alias"])
-    store, registry, _, _ = configured_database(cfg)
+    store, registry, _, catalog = configured_database(cfg)
+    managed = None
+    if cfg.get('managed_dataset_root'):
+        DatasetLifecycle(catalog, DatasetTransfer(catalog,transport,cfg['managed_dataset_root']))
+        managed = ManagedDatasets(catalog,cfg['managed_dataset_root'])
     return create_app(token=os.environ["CAPIBARA_TRAINING_TOKEN"],
         store=store, profile=profile,
-        datasets=cfg["datasets"],
+        datasets=cfg.get("datasets",{}), managed_datasets=managed,
         atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
         sync_outbox=SyncOutbox(store.path), budget_view=BudgetView(registry,profile), accounting_journal=AccountingJournal(store.path),
-        profile_view=HPCProfileView(profile,transport,cfg["datasets"]),
+        profile_view=HPCProfileView(profile,transport,cfg.get("datasets",{})),
         provider_factory=lambda resolve: MareNostrumProvider(profile, transport, registry, resolve,
             atomic_journal=AtomicJournal(store, registry)))

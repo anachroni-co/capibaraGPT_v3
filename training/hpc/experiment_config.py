@@ -2,6 +2,7 @@
 from dataclasses import dataclass, fields
 import json
 import math
+import re
 from pathlib import Path
 
 
@@ -21,6 +22,7 @@ class ExperimentConfig:
     platform: str = "gpu"
     devices_per_node: int = 4
     restore_checkpoint: str | None = None
+    dataset_manifest_sha256: str | None = None
 
     def __post_init__(self):
         if self.preset not in {"small", "medium", "large"}:
@@ -39,6 +41,9 @@ class ExperimentConfig:
         for value in (self.dataset_dir, self.checkpoint_dir):
             if not isinstance(value, str) or not Path(value).is_absolute() or "://" in value:
                 raise ValueError("Use absolute local/shared filesystem paths")
+
+        if self.dataset_manifest_sha256 is not None and (not isinstance(self.dataset_manifest_sha256,str) or not re.fullmatch(r'[a-f0-9]{64}',self.dataset_manifest_sha256)):
+            raise ValueError('Invalid dataset manifest digest')
 
         if self.restore_checkpoint is not None:
             if not isinstance(self.restore_checkpoint, str):

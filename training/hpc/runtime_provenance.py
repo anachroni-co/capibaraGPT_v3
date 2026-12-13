@@ -32,9 +32,11 @@ def source_identity(repo):
 
 
 def collect_runtime(*,repo,cfg,dataset_sha256,model_config,process_count,
-                    local_devices,global_devices,device_kinds):
+                    local_devices,global_devices,device_kinds,tokenizer_sha256=None):
     if not re.fullmatch(r"[a-f0-9]{64}",dataset_sha256):
         raise ValueError("Invalid dataset fingerprint")
+    if tokenizer_sha256 is not None and not re.fullmatch(r"[a-f0-9]{64}",tokenizer_sha256):
+        raise ValueError("Invalid encoding digest")
     versions={}
     for name in ("jax","jaxlib","flax","optax","orbax-checkpoint","numpy"):
         try:
@@ -43,14 +45,14 @@ def collect_runtime(*,repo,cfg,dataset_sha256,model_config,process_count,
             versions[name]=None
     # Paths and environmental credentials deliberately excluded.
     specification={k:v for k,v in asdict(cfg).items()
-                   if k not in {"dataset_dir","checkpoint_dir","restore_checkpoint"}}
+                   if k not in {"dataset_dir","checkpoint_dir","restore_checkpoint","dataset_manifest_sha256"}}
     runtime={"python":platform.python_version(),"packages":versions,
              "platform":cfg.platform,"process_count":process_count,
              "local_devices":local_devices,"global_devices":global_devices,
              "device_kinds":sorted(set(device_kinds))}
     return {"schema_version":"1.0","source":source_identity(repo),
             "dataset_sha256":dataset_sha256,"dataset_digest_scope":"selected_token_shards_v1",
-            "tokenizer_sha256":None,"runtime":runtime,"runtime_sha256":digest(runtime),
+            "tokenizer_sha256":tokenizer_sha256,"runtime":runtime,"runtime_sha256":digest(runtime),
             "specification":specification,"model_config_sha256":digest(model_config),
             "provenance_status":"runtime_observed_not_attested"}
 

@@ -56,7 +56,7 @@ def run(cfg, resume, topology, mesh):
     model = SlimFlaxModel.from_config(model_cfg, dtype=jnp.bfloat16 if cfg.precision == "bf16" else jnp.float32)
     dataset = DistributedTokenDataset(cfg.dataset_dir, cfg.seq_len,
         cfg.batch_per_device * cfg.devices_per_node, topology.process_count,
-        topology.process_index, model_cfg.vocab_size)
+        topology.process_index, model_cfg.vocab_size, cfg.dataset_manifest_sha256)
     # Compare immutable dataset fingerprints before any training collective.
     digest = np.frombuffer(bytes.fromhex(dataset.fingerprint), dtype=np.uint8)
     gathered = np.asarray(multihost_utils.process_allgather(digest)).reshape(-1, 32)
@@ -67,7 +67,8 @@ def run(cfg, resume, topology, mesh):
     provenance = collect_runtime(repo=Path(__file__).resolve().parents[1], cfg=cfg,
         dataset_sha256=dataset.fingerprint, model_config=repr(model_cfg),
         process_count=topology.process_count, local_devices=jax.local_device_count(),
-        global_devices=jax.device_count(), device_kinds=[d.device_kind for d in jax.devices()])
+        global_devices=jax.device_count(), device_kinds=[d.device_kind for d in jax.devices()],
+        tokenizer_sha256=dataset.tokenizer_sha256)
     observed = np.frombuffer(bytes.fromhex(provenance_digest(provenance)), dtype=np.uint8)
     all_observed = np.asarray(multihost_utils.process_allgather(observed)).reshape(-1,32)
     if not np.all(all_observed == observed):
@@ -84,7 +85,7 @@ def run(cfg, resume, topology, mesh):
 
     state = jax.jit(init, out_shardings=rep)()
     metadata = {k: v for k, v in asdict(cfg).items()
-                if k not in {"max_steps", "save_every", "dataset_dir", "checkpoint_dir", "restore_checkpoint"}}
+                if k not in {"max_steps", "save_every", "dataset_dir", "checkpoint_dir", "restore_checkpoint"} and (k != "dataset_manifest_sha256" or v is not None)}
     metadata.update(dataset=dataset.fingerprint, processes=topology.process_count,
                     objective="next_token_v1", model_config=repr(model_cfg))
     root = Path(cfg.checkpoint_dir)

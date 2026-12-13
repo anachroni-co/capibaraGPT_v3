@@ -20,7 +20,7 @@ from .research_dashboard import research_series, comparability
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -32,7 +32,8 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
     def resolve(ident):
         spec = ExperimentRequest.model_validate(store.get(ident)["specification"])
         model = spec.model_dump(exclude={"dataset_id", "nodes", "minutes"})
-        cfg = ExperimentConfig(dataset_dir=catalog[spec.dataset_id],
+        cfg = ExperimentConfig(dataset_dir=managed_datasets.resolve(spec.dataset_id) if managed_datasets else catalog[spec.dataset_id],
+            dataset_manifest_sha256=spec.dataset_id if managed_datasets else None,
             checkpoint_dir=f"{profile.experiment_root}/{ident}/checkpoints", **model)
         return cfg, Allocation(spec.nodes, spec.minutes)
 
@@ -97,11 +98,16 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.get("/datasets")
     def dataset_list():
-        return [{"id": ident} for ident in sorted(catalog)]
+        return [{"id": ident} for ident in (managed_datasets.ids() if managed_datasets else sorted(catalog))]
 
     @app.post("/experiments", status_code=201)
     def create(spec: ExperimentRequest):
-        if spec.dataset_id not in catalog:
+        if managed_datasets:
+            try:
+                managed_datasets.resolve(spec.dataset_id)
+            except ValueError:
+                raise HTTPException(422,"Dataset not handed off to GPFS") from None
+        elif spec.dataset_id not in catalog:
             raise HTTPException(422, "Unknown dataset")
         if spec.nodes > profile.max_nodes or spec.minutes > profile.max_minutes:
             raise HTTPException(422, "Allocation limit exceeded")
