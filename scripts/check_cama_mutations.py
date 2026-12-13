@@ -62,6 +62,17 @@ CHECKPOINT_MUTATIONS=[
     ('or "/" in k for k in path','for k in path'),
     ('if not params:','if False:'),
 ]
+MATMUL_MUTATIONS=[
+    ("c&15","c&7"),
+    ("c>>4","c>>3"),
+    ("u.astype(np.int16)-8","u.astype(np.int16)-7"),
+    ("*weight.scales[i:end,j]",""),
+    ("out[:,start:start+width]+=","out[:,start:start+width]="),
+    ("out+=b","out-=b"),
+    ("if b.shape!=(cols,):","if False:"),
+    ("weight.codes.dtype!=(np.uint8 if bits==4 else np.int8)","False"),
+    ("width=min(g,cols-start)","width=g"),
+]
 def check(module,test,mutations,dependencies=()):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
@@ -99,7 +110,8 @@ def main():
         "cama_policy.py","cama_validation.py","quantization_sensitivity.py"))
     f=check("quantized_checkpoint.py","test_quantized_checkpoint.py",CHECKPOINT_MUTATIONS,(
         "weight_quantization.py","quantized_matmul.py","quantization_sensitivity.py"))
-    return a or b or c or d or e or f
+    g=check("quantized_matmul.py","test_quantized_matmul.py",MATMUL_MUTATIONS,("weight_quantization.py",))
+    return a or b or c or d or e or f or g
 
 if __name__=="__main__":
     sys.exit(main())
