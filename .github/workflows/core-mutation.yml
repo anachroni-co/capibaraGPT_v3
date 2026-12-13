@@ -5,6 +5,8 @@ on:
     paths:
       - 'training/lmtp_flax_trainer.py'
       - 'tests/unit/test_lmtp_trainer_contract.py'
+      - 'models/cpu_scan.py'
+      - 'tests/unit/test_arm_capability_contract.py'
       - 'models/cama_policy.py'
       - 'models/selective_scan.py'
       - 'tests/unit/test_scan_contract.py'
@@ -19,7 +21,7 @@ permissions:
 jobs:
   mutation:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
