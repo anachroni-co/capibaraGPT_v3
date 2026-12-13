@@ -1,0 +1,24 @@
+name: Core mutation QA
+on:
+  push:
+    branches: [fix/canonical-core-stabilization]
+    paths:
+      - 'models/cama_policy.py'
+      - 'tests/unit/test_cama_policy.py'
+      - 'scripts/check_cama_mutations.py'
+      - '.github/workflows/core-mutation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mutation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy pytest pytest-cov
+      - run: python -m pytest -o addopts='' tests/unit/test_cama_policy.py --cov=models.cama_policy --cov-branch --cov-report=term-missing
+      - run: python scripts/check_cama_mutations.py
