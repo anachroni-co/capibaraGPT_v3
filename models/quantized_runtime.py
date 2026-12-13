@@ -112,3 +112,52 @@ class QuantizedHybridRuntime:
             if isinstance(x,(tuple,list)): return sum(map(size,x))
             return x.nbytes if isinstance(x,np.ndarray) else 0
         return {"parameters":size(self.params),"cache":size(self.states)}
+
+    def plan_memory(self,budget_bytes,*,target_window,min_window=1,allow_sliding=False,reserve_bytes=0):
+        """Logical persistent budget only; FP32 cache in this backend."""
+        from models.cama_policy import select_policy
+        if reserve_bytes<0 or target_window>self.limit:
+            raise ValueError("Invalid memory request")
+        fixed=self.logical_bytes()["parameters"]+reserve_bytes
+        slope=0
+        for layer,state in zip(self.layers,self.states):
+            if isinstance(layer,QuantizedTransformer):
+                slope+=sum(a.nbytes//self.capacity for a in state[:2])
+            else:
+                fixed+=sum(a.nbytes for a in state)
+        return select_policy(lambda capacity,bits: fixed+slope*capacity,budget_bytes,
+                             target_window=target_window,min_window=min_window,
+                             allowed_bits=(0,),allow_sliding=allow_sliding)
+
+    def apply_memory_policy(self,policy,*,allow_eviction=False):
+        if policy.bits!=0 or not 0<policy.capacity<=self.limit:
+            raise ValueError("Unsupported memory policy")
+        if not policy.sliding and self.position>policy.capacity:
+            raise ValueError("Fixed cache cannot hold position")
+        start=max(0,self.position-self.capacity) if self.sliding else 0
+        keep=max(start,self.position-policy.capacity)
+        if keep>start and not allow_eviction:
+            raise ValueError("Eviction requires consent")
+        if start and (not policy.sliding or policy.capacity>self.capacity):
+            raise ValueError("Cannot restore evicted history")
+        new=[]
+        for layer,state in zip(self.layers,self.states):
+            if not isinstance(layer,QuantizedTransformer):
+                new.append(state)
+                continue
+            positions=np.arange(keep,self.position)
+            src=positions%self.capacity if self.sliding else positions
+            dst=positions%policy.capacity if policy.sliding else positions
+            buffers=[]
+            for a in state[:2]:
+                b=np.zeros((*a.shape[:2],policy.capacity,a.shape[-1]),dtype=a.dtype)
+                b[:,:,dst,:]=a[:,:,src,:]
+                buffers.append(b)
+            new.append((*buffers,state[2]))
+        for layer in self.layers:
+            if isinstance(layer,QuantizedTransformer):
+                layer.T=policy.capacity
+                layer.sliding=policy.sliding
+        self.states=new
+        self.capacity=policy.capacity
+        self.sliding=policy.sliding
