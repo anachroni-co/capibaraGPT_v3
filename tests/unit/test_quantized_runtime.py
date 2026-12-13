@@ -42,3 +42,16 @@ def test_runtime(tmp_path,tied,bits,backend):
     assert a.position==7
     with pytest.raises(ValueError): a.prefill(np.array([[1,2]]))
     assert a.position==7
+
+    old=a.states[0]
+    cost=a.logical_bytes()
+    budget=cost["parameters"]+sum(x.nbytes for x in old)+sum(x.nbytes//3 for x in a.states[1][:2])*2
+    policy=a.plan_memory(budget,target_window=3,allow_sliding=True)
+    assert policy.capacity==2
+    with pytest.raises(ValueError,match="consent"):
+        a.apply_memory_policy(policy)
+    a.apply_memory_policy(policy,allow_eviction=True)
+    assert a.states[0] is old
+    assert a.position==7
+    assert a.logical_bytes()["parameters"]+a.logical_bytes()["cache"]==budget
+    assert a.step(np.array([1])).shape==(1,v)
