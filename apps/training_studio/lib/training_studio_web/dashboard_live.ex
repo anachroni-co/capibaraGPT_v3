@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil)
     {:ok, if(connected?(socket), do: refresh(socket), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -96,6 +96,9 @@ defmodule TrainingStudioWeb.DashboardLive do
   defp apply_remote(socket, :hpc_preflight, {:ok, {:ok, result}}) when is_map(result),
     do: assign(socket, hpc_preflight: result, hpc_error: nil)
   defp apply_remote(socket, :hpc_preflight, _), do: assign(socket, hpc_preflight: nil, hpc_error: "Diagnóstico no disponible")
+  defp apply_remote(socket, :research, {:ok, {:ok, result}}) when is_map(result),
+    do: assign(socket, research: result, error: nil)
+  defp apply_remote(socket, :research, _), do: assign(socket, research: nil, error: "Comparación científica no disponible")
   defp apply_remote(socket, :metrics, {:ok, {:ok, %{"points" => points}}}) when is_list(points),
     do: assign(socket, metrics: points, monitor_error: nil)
   defp apply_remote(socket, :logs, {:ok, {:ok, %{"text" => text}}}) when is_binary(text),
@@ -273,7 +276,16 @@ defmodule TrainingStudioWeb.DashboardLive do
       allowed and length(ids) < 4 -> ids ++ [id]
       true -> ids
     end
-    {:noreply, assign(socket, compare_ids: ids, comparison: nil)}
+    {:noreply, assign(invalidate_remote(socket), compare_ids: ids, comparison: nil, research: nil)}
+  end
+  def handle_event("research", _, socket) do
+    ids = socket.assigns.compare_ids
+    if length(ids) in 2..4 do
+      query = Enum.map_join(ids, "&", &("ids=" <> URI.encode_www_form(&1)))
+      {:noreply, start_remote(socket, :research, :get, "/research/comparison?" <> query)}
+    else
+      {:noreply, socket}
+    end
   end
   def handle_event("compare", _, socket) do
     ids = socket.assigns.compare_ids
@@ -417,6 +429,23 @@ defmodule TrainingStudioWeb.DashboardLive do
         <p :if={@experiments == []}>No hay experimentos cargados.</p>
         <article :for={e <- @experiments}><button phx-click="select" phx-value-id={e["id"]}><%= e["id"] %></button> <%= e["state"] %> · <%= e["specification"]["preset"] %> <button :if={e["job_id"]} phx-click="compare_toggle" phx-value-id={e["id"]}><%= if e["id"] in @compare_ids, do: "Quitar comparación", else: "Comparar" %></button></article>
         <button phx-click="compare" disabled={length(@compare_ids) < 2}>Comparar seleccionados (máx. 4)</button>
+        <button phx-click="research" disabled={length(@compare_ids) < 2 or @remote_task != nil}>Comparación científica</button>
+        <section :if={@research} id="research-dashboard">
+          <h3>Research Dashboard</h3>
+          <p>Ventanas recientes de entrenamiento; no son métricas de validación.</p>
+          <p>Comparabilidad loss: <%= @research["comparability"]["reason"] %></p>
+          <article :for={series <- @research["series"]}>
+            <h4><%= series["id"] %> · intento <%= series["attempt"] %> · SLURM <%= series["job_id"] %></h4>
+            <p>GPU asignadas: <%= series["allocated_gpus"] %> · mediana tokens/s: <%= series["median_tokens_per_second"] || "N/D" %></p>
+            <p>GPU-h por millón de tokens (estimación): <%= series["estimated_gpu_hours_per_million_tokens"] || "N/D" %></p>
+            <p :if={series["error"]}><%= series["error"] %></p>
+            <svg :if={series["points"] != []} viewBox="0 0 600 200" role="img" aria-label="Loss individual, escala independiente" style="width:100%;max-height:200px">
+              <polyline points={loss_polyline(series["points"])} fill="none" stroke="#5eead4" stroke-width="2"/>
+            </svg>
+            <p>Escala individual, no comparar visualmente alturas entre gráficos.</p>
+            <details><summary>Hiperparámetros</summary><pre><%= Jason.encode!(series["specification"], pretty: true) %></pre></details>
+          </article>
+        </section>
         <pre :if={@comparison}><%= Jason.encode!(@comparison, pretty: true) %></pre>
       </section>
       <section :if={@selected}><h2>Detalle del experimento</h2>

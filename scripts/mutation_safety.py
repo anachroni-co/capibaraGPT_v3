@@ -65,6 +65,9 @@ MUTANTS = [
     ("stale-remote-cache", "services/training/remote_coordinator.py",
      "if cache and self.epoch==epoch and not self.writers:", "if cache:",
      "tests/unit/test_hpc_remote_coordinator.py"),
+    ("unknown-tokenizer-comparison", "services/training/research_dashboard.py",
+     "if None in datasets or None in tokenizers:", "if False:",
+     "tests/unit/test_hpc_research_dashboard.py"),
 ]
 
 

@@ -15,6 +15,7 @@ from .registry_export import export_manifest
 from .runtime_evidence import RuntimeEvidenceStore
 from .registry_export_v2 import export_v2, collect_attempt
 from .remote_coordinator import RemoteCoordinator, CoordinatedProvider
+from .research_dashboard import research_series, comparability
 
 logger = logging.getLogger(__name__)
 
@@ -221,6 +222,30 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         if accounting_journal is None:
             raise HTTPException(409,"Accounting reconciliation disabled")
         return {"observations":accounting_journal.list(ident)}
+
+    @app.get("/research/comparison")
+    def research_comparison(ids: list[str] = Query(..., min_length=2, max_length=4)):
+        if len(set(ids)) != len(ids):
+            raise HTTPException(422,"Select distinct experiments")
+        selected=[]
+        for ident in ids:
+            exp=get(ident)
+            job=ref(ident)
+            attempt=next(a for a in store.attempts(ident) if a["job_id"]==job.scheduler_id)
+            selected.append((exp,job,attempt))
+        rows=[]
+        for exp,job,attempt in selected:
+            observations=runtime_evidence.list(exp["id"]) if runtime_evidence else []
+            evidence=next((e for e in observations if e["attempt"]==attempt["number"]),None)
+            try:
+                points=parse_metrics(provider.logs(job,"out"),exp["specification"]["nodes"]*4)
+                row=research_series(exp,attempt,points,evidence)
+            except Exception:
+                row=research_series(exp,attempt,[],evidence)
+                row["error"]="Metrics unavailable"
+            rows.append(row)
+        return {"series":rows,"comparability":comparability(rows),
+                "warning":"Training loss snapshots, not validation scores; throughput cost is estimated, not billed"}
 
     @app.get("/comparison")
     def compare(ids: list[str] = Query(..., min_length=2, max_length=4)):
