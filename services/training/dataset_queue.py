@@ -2,6 +2,7 @@
 import re
 import sqlite3
 from contextlib import closing
+from .worker_lock import worker_lock
 
 
 class DatasetQueue:
@@ -38,6 +39,10 @@ class DatasetQueue:
         return [dict(zip(("id","digest","action","state","created_at","finished_at"),r)) for r in rows]
 
     def run_one(self):
+        with worker_lock(self.path):
+            return self._run_one()
+
+    def _run_one(self):
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM dataset_tasks WHERE state IN ('RUNNING','UNCERTAIN') LIMIT 1").fetchone():
@@ -62,3 +67,44 @@ class DatasetQueue:
         with closing(sqlite3.connect(self.path)) as db,db:
             if db.execute("UPDATE dataset_tasks SET state=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND state='RUNNING'",(state,ident)).rowcount!=1:
                 raise ValueError("Task state changed")
+
+    def reconcile_committed(self,ident):
+        """Recover only a committed lifecycle receipt. No network or retry."""
+        with worker_lock(self.path),closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("""SELECT t.digest,t.action,t.state,h.state,h.source,h.destination,a.owner,a.locator
+                FROM dataset_tasks t JOIN dataset_handoffs h ON t.digest=h.digest
+                JOIN artifacts a ON t.digest=a.sha256 WHERE t.id=?""",(ident,)).fetchone()
+            if not row or row[2] not in ("RUNNING","UNCERTAIN"):
+                raise ValueError("No uncertain task with lifecycle receipt")
+            digest,action,state,phase,source,destination,owner,locator=row
+            if destination!=f"{self.lifecycle.transfer.root}/{digest}/dataset-manifest.json":
+                raise ValueError("Destination profile changed")
+            valid=(action=="stage" and phase=="REMOTE_VERIFIED" and owner=="local" and locator==source) or (
+                action=="handoff" and phase=="LOCAL_CLEANUP_PENDING" and owner=="gpfs" and locator==destination)
+            if not valid:
+                raise ValueError("No matching committed lifecycle receipt")
+            db.execute("UPDATE dataset_tasks SET state='COMPLETED',finished_at=CURRENT_TIMESTAMP WHERE id=?",(ident,))
+            return ident
+
+    def resume_interrupted(self,ident,*,remote_stopped=False):
+        """Explicit operator acknowledgement required, never infer remote exit."""
+        if remote_stopped is not True:
+            raise ValueError("Confirm earlier remote transfer has stopped")
+        with worker_lock(self.path):
+            with closing(sqlite3.connect(self.path)) as db,db:
+                db.execute("BEGIN IMMEDIATE")
+                row=db.execute("""SELECT t.digest,t.action,t.state,h.state
+                    FROM dataset_tasks t LEFT JOIN dataset_handoffs h ON t.digest=h.digest WHERE t.id=?""",(ident,)).fetchone()
+                if not row or row[1]!="stage" or row[2] not in ("RUNNING","UNCERTAIN") or row[3]!="TRANSFERRING":
+                    raise ValueError("Only interrupted staging can be resumed")
+                db.execute("UPDATE dataset_tasks SET state='RUNNING',finished_at=NULL WHERE id=?",(ident,))
+            try:
+                result=self.lifecycle.reconcile(row[0],controller_stopped=True)
+                if result["state"]!="REMOTE_VERIFIED":
+                    raise ValueError("Unexpected reconciliation result")
+            except Exception:
+                self._finish(ident,"UNCERTAIN")
+                raise
+            self._finish(ident,"COMPLETED")
+            return ident

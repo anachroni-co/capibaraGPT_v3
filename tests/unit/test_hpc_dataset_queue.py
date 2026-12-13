@@ -48,3 +48,55 @@ def test_unverified_handoff_rejected(tmp_path):
     with pytest.raises(ValueError):
         q.enqueue(d,"handoff")
     assert q.list()==[]
+
+
+def test_committed_receipt_recovery(tmp_path):
+    import sqlite3
+    d,c,t,q=setup(tmp_path)
+    ident=q.enqueue(d,"stage")
+    q.run_one()
+    with sqlite3.connect(c.path) as db:
+        db.execute("UPDATE dataset_tasks SET state='RUNNING' WHERE id=?",(ident,))
+    t.stage.reset_mock()
+    assert q.reconcile_committed(ident)==ident
+    t.stage.assert_not_called()
+    assert q.list()[0]["state"]=="COMPLETED"
+
+
+def test_resume_requires_acknowledgement(tmp_path):
+    d,c,t,q=setup(tmp_path)
+    ident=q.enqueue(d,"stage")
+    t.stage.side_effect=RuntimeError("network")
+    with pytest.raises(RuntimeError):
+        q.run_one()
+    with pytest.raises(ValueError):
+        q.reconcile_committed(ident)
+    with pytest.raises(ValueError):
+        q.resume_interrupted(ident)
+    t.stage.side_effect=None
+    assert q.resume_interrupted(ident,remote_stopped=True)==ident
+    assert q.list()[0]["state"]=="COMPLETED"
+
+
+def test_worker_lock_prevents_concurrent_claim(tmp_path):
+    from services.training.worker_lock import worker_lock
+    d,c,t,q=setup(tmp_path)
+    q.enqueue(d,"stage")
+    with worker_lock(c.path):
+        with pytest.raises(ValueError,match="already active"):
+            q.run_one()
+    t.stage.assert_not_called()
+    assert q.run_one() is not None
+
+
+def test_recovery_rejects_mismatched_receipt(tmp_path):
+    import sqlite3
+    d,c,t,q=setup(tmp_path)
+    ident=q.enqueue(d,"stage")
+    q.run_one()
+    with sqlite3.connect(c.path) as db:
+        db.execute("UPDATE dataset_tasks SET state='UNCERTAIN' WHERE id=?",(ident,))
+        db.execute("UPDATE dataset_handoffs SET state='TRANSFERRING' WHERE digest=?",(d,))
+    with pytest.raises(ValueError,match="matching committed"):
+        q.reconcile_committed(ident)
+    assert q.list()[0]["state"]=="UNCERTAIN"

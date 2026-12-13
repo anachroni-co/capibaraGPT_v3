@@ -77,6 +77,9 @@ MUTANTS = [
     ("managed-manifest-pin", "training/hpc/distributed_dataset.py",
      "if hashlib.sha256(payload).hexdigest() != manifest_sha256:", "if False:",
      "tests/unit/test_hpc_managed_datasets.py"),
+    ("worker-receipt-required", "services/training/dataset_queue.py",
+     "if not valid:", "if False:",
+     "tests/unit/test_hpc_dataset_queue.py"),
 ]
 
 
