@@ -20,7 +20,7 @@ from .research_dashboard import research_series, comparability
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -101,6 +101,19 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         if dataset_lifecycle is None:
             return {"enabled":False,"datasets":[]}
         return {"enabled":True,"datasets":dataset_lifecycle.list(limit,offset)}
+
+    @app.get("/dataset-tasks")
+    def dataset_tasks(limit: int=Query(50,ge=1,le=100),offset: int=Query(0,ge=0)):
+        return {"enabled":dataset_queue is not None,"tasks":dataset_queue.list(limit,offset) if dataset_queue else []}
+
+    @app.post("/dataset-tasks/{digest}/{action}",status_code=202)
+    def queue_dataset_task(digest: str,action: str):
+        if dataset_queue is None:
+            raise HTTPException(409,"Dataset queue disabled")
+        try:
+            return {"task_id":dataset_queue.enqueue(digest,action),"state":"QUEUED"}
+        except ValueError:
+            raise HTTPException(409,"Dataset operation rejected") from None
 
     @app.get("/datasets")
     def dataset_list():

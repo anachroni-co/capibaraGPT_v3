@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil)
     {:ok, if(connected?(socket), do: refresh(socket), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -153,6 +153,29 @@ defmodule TrainingStudioWeb.DashboardLive do
         |> start_remote(:hpc_preflight, :post, "/hpc/preflight")}
     end
   end
+  def handle_event("dataset_tasks", _, socket) do
+    case ApiClient.request(:get, "/dataset-tasks") do
+      {:ok, result} -> {:noreply, assign(socket, dataset_tasks: result, dataset_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, dataset_error: e)}
+    end
+  end
+  def handle_event("ask_dataset_task", %{"digest" => digest, "action" => action}, socket) do
+    rows = (socket.assigns.dataset_lifecycle || %{})["datasets"] || []
+    allowed = Enum.any?(rows, fn d ->
+      d["digest"] == digest and d["owner"] == "local" and
+      ((action == "stage" and d["state"] == "LOCAL") or (action == "handoff" and d["state"] == "REMOTE_VERIFIED"))
+    end)
+    {:noreply, assign(socket, dataset_confirm: if(allowed, do: {digest, action}, else: nil))}
+  end
+  def handle_event("dismiss_dataset_task", _, socket), do: {:noreply, assign(socket, dataset_confirm: nil)}
+  def handle_event("confirm_dataset_task", _, %{assigns: %{dataset_confirm: {digest, action}}} = socket) do
+    socket = assign(socket, dataset_confirm: nil)
+    case ApiClient.request(:post, "/dataset-tasks/#{digest}/#{action}") do
+      {:ok, _} -> {:noreply, assign(socket, dataset_error: nil, notice: "Operación en cola; requiere worker local")}
+      {:error, e} -> {:noreply, assign(socket, dataset_error: e)}
+    end
+  end
+  def handle_event("confirm_dataset_task", _, socket), do: {:noreply, socket}
   def handle_event("dataset_lifecycle", _, socket) do
     case ApiClient.request(:get, "/dataset-lifecycle") do
       {:ok, result} -> {:noreply, assign(socket, dataset_lifecycle: result, dataset_error: nil)}
@@ -425,8 +448,11 @@ defmodule TrainingStudioWeb.DashboardLive do
         <div :if={@dataset_lifecycle}>
           <p :if={!@dataset_lifecycle["enabled"]}>Modo gestionado deshabilitado.</p>
           <table :if={@dataset_lifecycle["enabled"]}><thead><tr><th>SHA-256</th><th>Propietario</th><th>Estado</th></tr></thead>
-          <tbody><tr :for={d <- @dataset_lifecycle["datasets"]}><td><%= d["digest"] %></td><td><%= d["owner"] %></td><td><%= d["state"] %></td></tr></tbody></table>
-          <p>Consulta de solo lectura; no inicia transferencias ni elimina archivos.</p>
+          <tbody><tr :for={d <- @dataset_lifecycle["datasets"]}><td><%= d["digest"] %></td><td><%= d["owner"] %></td><td><%= d["state"] %></td><td><button :if={d["owner"] == "local" and d["state"] == "LOCAL"} phx-click="ask_dataset_task" phx-value-digest={d["digest"]} phx-value-action="stage">Preparar transferencia</button><button :if={d["owner"] == "local" and d["state"] == "REMOTE_VERIFIED"} phx-click="ask_dataset_task" phx-value-digest={d["digest"]} phx-value-action="handoff">Traspasar propiedad</button></td></tr></tbody></table>
+          <p>Las acciones se encolan; ningún archivo local se elimina.</p>
+          <div :if={@dataset_confirm}><p>Confirmar operación <%= elem(@dataset_confirm, 1) %> sobre <%= elem(@dataset_confirm, 0) %></p><button phx-click="confirm_dataset_task">Confirmar cola</button><button phx-click="dismiss_dataset_task">Cancelar</button></div>
+          <button phx-click="dataset_tasks">Consultar cola</button>
+          <div :if={@dataset_tasks}><p :for={task <- @dataset_tasks["tasks"]}>#<%= task["id"] %> · <%= task["action"] %> · <%= task["state"] %></p></div>
         </div>
       </section>
       <section><h2>Nuevo experimento</h2>
