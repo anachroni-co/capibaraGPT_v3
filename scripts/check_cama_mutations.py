@@ -51,6 +51,17 @@ RUNTIME_MUTATIONS=[
     ("new.append(state)","new.append(layer.init_state(self.batch))"),
     ("src=positions%self.capacity if self.sliding else positions","src=(positions+1)%self.capacity if self.sliding else positions"),
 ]
+CHECKPOINT_MUTATIONS=[
+    ('_digest(root/name)!=e["sha256"]','False'),
+    ('m["version"]!=1','False'),
+    ('e["file"]!=name','False'),
+    ('c.dtype!=(np.uint8 if bits==4 else np.int8)','False'),
+    ('np.any(s<=0)','False'),
+    ('not np.isfinite(s).all()','False'),
+    ('if path[-1] in tree:','if False:'),
+    ('or "/" in k for k in path','for k in path'),
+    ('if not params:','if False:'),
+]
 def check(module,test,mutations,dependencies=()):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
@@ -86,7 +97,9 @@ def main():
         "quantized_transformer.py","weight_quantization.py","quantized_matmul.py",
         "cpu_scan.py","cache_quantization.py","quantized_attention.py",
         "cama_policy.py","cama_validation.py","quantization_sensitivity.py"))
-    return a or b or c or d or e
+    f=check("quantized_checkpoint.py","test_quantized_checkpoint.py",CHECKPOINT_MUTATIONS,(
+        "weight_quantization.py","quantized_matmul.py","quantization_sensitivity.py"))
+    return a or b or c or d or e or f
 
 if __name__=="__main__":
     sys.exit(main())
