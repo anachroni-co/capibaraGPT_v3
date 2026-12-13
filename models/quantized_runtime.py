@@ -21,8 +21,9 @@ def tied_logits(x,w,block=128):
     return out
 
 class QuantizedHybridRuntime:
-    def __init__(self,params,config,*,batch=1,capacity=None,sliding=False):
+    def __init__(self,params,config,*,batch=1,capacity=None,sliding=False,dense_backend=dense):
         self.params=params
+        self.dense_backend=dense_backend
         self.config=dict(config)
         c=self.config
         h,v,L=c["hidden_size"],c["vocab_size"],c["num_layers"]
@@ -47,9 +48,9 @@ class QuantizedHybridRuntime:
         for i in range(L):
             ssm=i in schedule if schedule is not None else n>0 and i%n==1%n
             if ssm:
-                layer=QuantizedMamba(params[f"mamba_{i}"],hidden_size=h,d_state=c.get("mamba_d_state",64),d_conv=c.get("mamba_d_conv",4),expand=c.get("mamba_expand",2),rms_norm_eps=self.eps)
+                layer=QuantizedMamba(params[f"mamba_{i}"],hidden_size=h,d_state=c.get("mamba_d_state",64),d_conv=c.get("mamba_d_conv",4),expand=c.get("mamba_expand",2),rms_norm_eps=self.eps,dense_backend=dense_backend)
             else:
-                layer=QuantizedTransformer(params[f"transformer_{i}"],hidden_size=h,num_heads=c["num_heads"],capacity=self.capacity,max_seq_len=self.limit,num_kv_heads=c.get("num_kv_heads"),mla_rank=c.get("mla_rank"),sliding=sliding,rms_norm_eps=self.eps)
+                layer=QuantizedTransformer(params[f"transformer_{i}"],hidden_size=h,num_heads=c["num_heads"],capacity=self.capacity,max_seq_len=self.limit,num_kv_heads=c.get("num_kv_heads"),mla_rank=c.get("mla_rank"),sliding=sliding,rms_norm_eps=self.eps,dense_backend=dense_backend)
             self.layers.append(layer)
         self.reset()
 
@@ -74,7 +75,7 @@ class QuantizedHybridRuntime:
             x,state=layer.step(x,state)
             states.append(state)
         x=x*self.norm/np.sqrt(np.mean(x*x,axis=-1,keepdims=True)+self.eps)
-        logits=tied_logits(x,self.embedding) if self.tied else dense(x,self.head)
+        logits=tied_logits(x,self.embedding) if self.tied else self.dense_backend(x,self.head)
         self.states=states
         self.position+=1
         return logits
