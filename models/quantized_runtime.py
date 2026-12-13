@@ -132,10 +132,14 @@ class QuantizedHybridRuntime:
                              target_window=target_window,min_window=min_window,
                              allowed_bits=(0,),allow_sliding=allow_sliding)
 
-    def apply_memory_policy(self,policy,*,allow_eviction=False):
-        if self.cache_bits: raise ValueError('Compressed cache migration not yet supported')
-        if policy.bits!=0 or not 0<policy.capacity<=self.limit:
+    def apply_memory_policy(self,policy,*,allow_eviction=False,allow_requantization=False,migration_block=64):
+        """Transactional migration; old and new persistent buffers coexist until commit."""
+        from copy import copy
+        from models.cache_quantization import QuantizedBuffer,quantize,dequantize
+        if policy.bits not in (0,4,8) or not 0<policy.capacity<=self.limit or migration_block<=0:
             raise ValueError("Unsupported memory policy")
+        if policy.bits!=self.cache_bits and policy.bits!=0 and self.position and not allow_requantization:
+            raise ValueError("Requantization requires consent")
         if not policy.sliding and self.position>policy.capacity:
             raise ValueError("Fixed cache cannot hold position")
         start=max(0,self.position-self.capacity) if self.sliding else 0
@@ -145,23 +149,41 @@ class QuantizedHybridRuntime:
         if start and (not policy.sliding or policy.capacity>self.capacity):
             raise ValueError("Cannot restore evicted history")
         new=[]
+        layers=[]
         for layer,state in zip(self.layers,self.states):
             if not isinstance(layer,QuantizedTransformer):
                 new.append(state)
+                layers.append(layer)
                 continue
-            positions=np.arange(keep,self.position)
-            src=positions%self.capacity if self.sliding else positions
-            dst=positions%policy.capacity if policy.sliding else positions
-            buffers=[]
-            for a in state[:2]:
-                b=np.zeros((*a.shape[:2],policy.capacity,a.shape[-1]),dtype=a.dtype)
-                b[:,:,dst,:]=a[:,:,src,:]
-                buffers.append(b)
+            target=copy(layer)
+            target.T=policy.capacity
+            target.sliding=policy.sliding
+            target.cache_bits=policy.bits
+            buffers=target.init_state(self.batch)[:2]
+            for a,b,width in zip(state[:2],buffers,(layer.R or layer.D,layer.D)):
+                for offset in range(keep,self.position,migration_block):
+                    positions=np.arange(offset,min(offset+migration_block,self.position))
+                    src=positions%self.capacity if self.sliding else positions
+                    dst=positions%policy.capacity if policy.sliding else positions
+                    if self.cache_bits:
+                        part=QuantizedBuffer(a.codes[:,:,src,:],a.scales[:,:,src,:])
+                        if self.cache_bits==policy.bits:
+                            b.codes[:,:,dst,:]=part.codes
+                            b.scales[:,:,dst,:]=part.scales
+                            continue
+                        values=dequantize(part,self.cache_bits,width,np.float32)
+                    else:
+                        values=a[:,:,src,:]
+                    if policy.bits:
+                        q=quantize(values,policy.bits)
+                        b.codes[:,:,dst,:]=q.codes
+                        b.scales[:,:,dst,:]=q.scales
+                    else:
+                        b[:,:,dst,:]=values
             new.append((*buffers,state[2]))
-        for layer in self.layers:
-            if isinstance(layer,QuantizedTransformer):
-                layer.T=policy.capacity
-                layer.sliding=policy.sliding
+            layers.append(target)
         self.states=new
+        self.layers=layers
         self.capacity=policy.capacity
         self.sliding=policy.sliding
+        self.cache_bits=policy.bits
