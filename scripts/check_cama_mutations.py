@@ -22,6 +22,15 @@ CODEC_MUTATIONS=[
     ('astype(jnp.int32)-8','astype(jnp.int32)-7'),
     ('peak/limit','peak/(limit+1)'),
 ]
+SCAN_MUTATIONS=[
+    ("jnp.exp(d[..., None] * A)","jnp.exp(-d[..., None] * A)"),
+    ("(d[..., None] * b[..., None, :])","b[..., None, :]"),
+    ("(m & r)","(m & ~r)"),
+    ("a, 1.)","a, 0.)"),
+    ("q, 0.)","q, 1.)"),
+    ("state = a * state + q","state = a * state - q"),
+    ("b * q + r","a * r + q"),
+]
 def check(module,test,mutations):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
@@ -48,7 +57,8 @@ def check(module,test,mutations):
 def main():
     a=check("cama_policy.py","test_cama_policy.py",MUTATIONS)
     b=check("cache_quantization.py","test_cache_codec_contract.py",CODEC_MUTATIONS)
-    return a or b
+    c=check("selective_scan.py","test_scan_contract.py",SCAN_MUTATIONS)
+    return a or b or c
 
 if __name__=="__main__":
     sys.exit(main())
