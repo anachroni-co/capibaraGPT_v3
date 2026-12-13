@@ -1,16 +1,17 @@
 """Single-token NumPy reference with packed Dense weights and FP32 cache."""
 import numpy as np
-from models.quantized_dense import dense_from_params
+from models.quantized_dense import dense
 from models.quantized_mamba import silu
 
 class QuantizedTransformer:
-    def __init__(self,params,*,hidden_size,num_heads,capacity,max_seq_len,num_kv_heads=None,mla_rank=None,sliding=False,rms_norm_eps=1e-5):
+    def __init__(self,params,*,hidden_size,num_heads,capacity,max_seq_len,num_kv_heads=None,mla_rank=None,sliding=False,rms_norm_eps=1e-5,dense_backend=dense):
         h,H=hidden_size,num_heads
         K=H if num_kv_heads is None else num_kv_heads
         if min(h,H,K,capacity,max_seq_len)<=0 or h%H or H%K or (h//H)%2 or capacity>max_seq_len or not np.isfinite(rms_norm_eps) or rms_norm_eps<=0:
             raise ValueError("Invalid attention configuration")
         if mla_rank is not None and (mla_rank<=0 or num_kv_heads is not None):
             raise ValueError("Invalid MLA configuration")
+        self.project=lambda x,p: dense_backend(x,p['kernel'],p.get('bias'))
         self.h,self.H,self.K,self.D=h,H,K,h//H
         self.T,self.limit,self.sliding,self.R,self.eps=capacity,max_seq_len,sliding,mla_rank,rms_norm_eps
         self.a=params["FlaxLatentAttention_0" if mla_rank is not None else "FlaxSlimAttention_0"]
@@ -46,7 +47,7 @@ class QuantizedTransformer:
         k,v=k.copy(),v.copy()
         a,m=self.a,self.m
         u=self.norm(x,a["FlaxRMSNorm_0"]["scale"])
-        def proj(name): return dense_from_params(u,a[name])
+        def proj(name): return self.project(u,a[name])
         if self.R is not None:
             k[:,0,slot]=self.norm(proj("kv_down"),a["latent_norm"]["scale"])
             v[:,0,slot]=self.rope(proj("k_rope"),p)
@@ -67,7 +68,7 @@ class QuantizedTransformer:
             out=np.einsum("bhr,rhd->bhd",z,a["value_up"])
         else:
             out=np.einsum("bkgt,bktd->bkgd",w,v)
-        x=x+dense_from_params(out.reshape(b,self.h),a["out" if self.R is not None else "Dense_3"])
+        x=x+self.project(out.reshape(b,self.h),a["out" if self.R is not None else "Dense_3"])
         u=self.norm(x,m["FlaxRMSNorm_0"]["scale"])
-        x=x+dense_from_params(silu(dense_from_params(u,m["Dense_0"]))*dense_from_params(u,m["Dense_1"]),m["Dense_2"])
+        x=x+self.project(silu(self.project(u,m["Dense_0"]))*self.project(u,m["Dense_1"]),m["Dense_2"])
         return x,(k,v,p+1)
