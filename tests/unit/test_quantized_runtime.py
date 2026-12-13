@@ -55,3 +55,25 @@ def test_runtime(tmp_path,tied,bits,backend):
     assert a.position==7
     assert a.logical_bytes()["parameters"]+a.logical_bytes()["cache"]==budget
     assert a.step(np.array([1])).shape==(1,v)
+
+    from models.cama_policy import MemoryPolicy
+    from models.cache_quantization import dequantize
+    a.reset()
+    a.prefill(ids)
+    old=a.states[0]
+    original=a.states[1]
+    policy=MemoryPolicy(3,8,True,0)
+    with pytest.raises(ValueError,match="consent"):
+        a.apply_memory_policy(policy)
+    assert a.states[1] is original
+    a.apply_memory_policy(policy,allow_requantization=True,migration_block=1)
+    assert a.states[0] is old and a.position==5
+    for before,after in zip(original[:2],a.states[1][:2]):
+        np.testing.assert_array_less(np.abs(before-dequantize(after,8,4,np.float32)),after.scales/2+1e-6)
+    a.apply_memory_policy(MemoryPolicy(3,4,True,0),allow_requantization=True)
+    packed=a.states[1]
+    a.apply_memory_policy(MemoryPolicy(3,0,True,0))
+    for before,after in zip(packed[:2],a.states[1][:2]):
+        np.testing.assert_array_equal(dequantize(before,4,4,np.float32),after)
+    assert a.states[0] is old and a.position==5
+    assert np.isfinite(a.step(np.array([1]))).all()
