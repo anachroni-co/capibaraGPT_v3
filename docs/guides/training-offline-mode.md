@@ -13,3 +13,5 @@ Unresolved local tasks still block the dispatcher. Manual legacy tools and
 GitHub publisher are outside this policy; no OS-level network isolation.
 A reconnection requires operator permission and explicit health/preflight.
 Linux only for the initial desktop release; macOS/Windows remain deferred.
+
+Phoenix exposes an explicit connection authorization panel. Enabling requires confirmation; disabling stops polling and invalidates outstanding UI results. The operator may request the existing HPC preflight after enabling. No automatic health check or job submission. Other sessions may have stale display state; API policy remains authoritative.

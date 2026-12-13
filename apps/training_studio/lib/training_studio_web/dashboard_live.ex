@@ -4,8 +4,8 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil)
-    {:ok, if(connected?(socket), do: refresh(socket), else: socket)}
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false)
+    {:ok, if(connected?(socket), do: socket |> refresh() |> load_connectivity(), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
 
@@ -18,6 +18,23 @@ defmodule TrainingStudioWeb.DashboardLive do
           _ -> assign(acc, :error, "Respuesta inesperada")
         end
       end)
+  end
+
+  defp change_connectivity(socket, enabled) do
+    socket = socket |> invalidate_remote() |> assign(connectivity_confirm: false, polling: false, hpc_preflight: nil, status: nil)
+    case ApiClient.request(:post, "/connectivity", %{remote_enabled: enabled}) do
+      {:ok, %{"remote_enabled" => ^enabled} = result} ->
+        assign(socket, connectivity: result, connectivity_error: nil)
+      _ -> assign(socket, connectivity: nil, connectivity_error: "Cambio no confirmado; consulta la política antes de repetir")
+    end
+  end
+
+  defp load_connectivity(socket) do
+    case ApiClient.request(:get, "/connectivity") do
+      {:ok, %{"remote_enabled" => enabled} = result} when is_boolean(enabled) ->
+        assign(socket, connectivity: result, connectivity_error: nil)
+      _ -> assign(socket, connectivity: nil, connectivity_error: "No se pudo consultar la política de conexión")
+    end
   end
 
   defp refresh_selected(socket) do
@@ -152,6 +169,22 @@ defmodule TrainingStudioWeb.DashboardLive do
       {:noreply, socket |> assign(hpc_preflight: nil, hpc_error: nil)
         |> start_remote(:hpc_preflight, :post, "/hpc/preflight")}
     end
+  end
+  def handle_event("connectivity_refresh", _, socket) do
+    {:noreply, load_connectivity(socket)}
+  end
+  def handle_event("connectivity_ask", _, socket) do
+    {:noreply, assign(socket, connectivity_confirm: true)}
+  end
+  def handle_event("connectivity_dismiss", _, socket) do
+    {:noreply, assign(socket, connectivity_confirm: false)}
+  end
+  def handle_event("connectivity_enable", _, %{assigns: %{connectivity_confirm: true}} = socket) do
+    {:noreply, change_connectivity(socket, true)}
+  end
+  def handle_event("connectivity_enable", _, socket), do: {:noreply, socket}
+  def handle_event("connectivity_disable", _, socket) do
+    {:noreply, change_connectivity(socket, false)}
   end
   def handle_event("cpu_options", _, socket) do
     case ApiClient.request(:get, "/cpu/options") do
@@ -465,6 +498,25 @@ defmodule TrainingStudioWeb.DashboardLive do
           <button type="submit">Estimar reserva</button>
         </form>
         <p :if={@budget_estimate}>Estimación: <%= gpu_hours(@budget_estimate["requested_gpu_minutes"]) %> GPU-h · <%= if @budget_estimate["fits"], do: "Dentro del presupuesto observado", else: "Presupuesto insuficiente o no conciliado" %>. No reserva recursos.</p>
+      </section>
+      <section id="connectivity"><h2>Conectividad HPC</h2>
+        <button phx-click="connectivity_refresh">Actualizar política</button>
+        <p :if={@connectivity_error} role="alert"><%= @connectivity_error %></p>
+        <p :if={is_nil(@connectivity)}>Estado de autorización desconocido.</p>
+        <div :if={@connectivity && @connectivity["scope"] == "local_controller"}>
+          <p><%= if @connectivity["remote_enabled"], do: "Conexión remota autorizada", else: "Modo offline" %></p>
+          <p>La autorización no confirma disponibilidad de MareNostrum 5.</p>
+          <button :if={!@connectivity["remote_enabled"]} phx-click="connectivity_ask">Autorizar conexión</button>
+          <button :if={@connectivity["remote_enabled"]} phx-click="connectivity_disable">Activar modo offline</button>
+          <button :if={@connectivity["remote_enabled"]} phx-click="hpc_preflight" disabled={@remote_task != nil}>Comprobar HPC</button>
+          <div :if={@connectivity_confirm}>
+            <p>Autorizar conexión permite ejecutar transferencias previamente encoladas. No envía entrenamientos automáticamente.</p>
+            <button phx-click="connectivity_enable">Confirmar autorización</button>
+            <button phx-click="connectivity_dismiss">Cancelar</button>
+          </div>
+          <p>El modo offline no cancela trabajos SLURM ni operaciones SSH ya iniciadas.</p>
+        </div>
+        <p :if={@connectivity && @connectivity["scope"] != "local_controller"}>Política no gestionada en este despliegue.</p>
       </section>
       <section id="cpu-preparation"><h2>Preparación CPU local</h2>
         <button phx-click="cpu_options">Consultar entradas autorizadas</button>
