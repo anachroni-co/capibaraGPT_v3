@@ -40,3 +40,30 @@ def test_cpu_jax_parity():
     expected = selective_scan(*(jnp.asarray(a) for a in args),initial_state=jnp.asarray(h),reset=jnp.asarray(reset))
     for a,b in zip(actual,expected):
         np.testing.assert_allclose(a,np.asarray(b),rtol=2e-5,atol=2e-5)
+
+
+def test_arm_capabilities(monkeypatch):
+    import models.cpu_scan as m
+    monkeypatch.setattr(m.platform,"machine",lambda:"aarch64")
+    monkeypatch.setattr(m.platform,"system",lambda:"Linux")
+    monkeypatch.setattr(m,"_linux_arm_features",lambda:{"asimd","sve","sve2","asimddp","i8mm","bf16"})
+    monkeypatch.setattr(m,"_sve_length",lambda:32)
+    c=m.detect_cpu()
+    assert c.neon and c.sve and c.sve2 and c.dotprod and c.i8mm and c.bf16
+    assert c.sve_vector_bytes==32 and c.source=="auxv"
+
+def test_arm_fallback(monkeypatch):
+    import models.cpu_scan as m
+    monkeypatch.setattr(m.platform,"machine",lambda:"arm64")
+    monkeypatch.setattr(m.platform,"system",lambda:"Linux")
+    def unavailable(): raise OSError()
+    monkeypatch.setattr(m,"_linux_arm_features",unavailable)
+    monkeypatch.setattr(m.Path,"read_text",lambda self:"Features: asimd sve\nFeatures: asimd\n")
+    c=m.detect_cpu()
+    assert c.neon and not c.sve and c.sve_vector_bytes is None and c.source=="cpuinfo"
+
+def test_non_arm_is_conservative(monkeypatch):
+    import models.cpu_scan as m
+    monkeypatch.setattr(m.platform,"machine",lambda:"x86_64")
+    c=m.detect_cpu()
+    assert not any((c.neon,c.sve,c.sve2,c.dotprod,c.i8mm,c.bf16))
