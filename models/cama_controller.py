@@ -1,32 +1,19 @@
 """Host-side CAMA reference. Budgets cover logical persistent arrays only."""
-from dataclasses import dataclass, replace
+from dataclasses import replace
+from models.cama_policy import MemoryPolicy, select_policy
 import jax.numpy as jnp
 from models.hybrid_cache import init_cache, cache_bytes, capacity_for_budget, signature, attention_shapes
 from models.cache_quantization import quantize, dequantize, QuantizedBuffer
-
-@dataclass(frozen=True)
-class MemoryPolicy:
-    capacity: int
-    bits: int
-    sliding: bool
-    bytes: int
 
 def plan(model,batch_size,budget_bytes,*,target_window,min_window=1,
          allowed_bits=(0,8,4),allow_sliding=False):
     """Prefer caller's precision order, then largest window at that precision."""
     if not 0 < min_window <= target_window <= model.max_seq_len:
         raise ValueError("Invalid window bounds")
-    if not allowed_bits or any(b not in (0,8,4) for b in allowed_bits):
-        raise ValueError("Invalid precision policy")
-    for bits in allowed_bits:
-        if cache_bytes(model,batch_size,min_window,sliding=allow_sliding,bits=bits)>budget_bytes:
-            continue
-        capacity = min(target_window,capacity_for_budget(model,batch_size,budget_bytes,sliding=allow_sliding,bits=bits))
-        if capacity < target_window and not allow_sliding:
-            continue
-        return MemoryPolicy(capacity,bits,allow_sliding,
-            cache_bytes(model,batch_size,capacity,sliding=allow_sliding,bits=bits))
-    raise ValueError("No permitted memory policy fits budget")
+    return select_policy(lambda capacity,bits: cache_bytes(model,batch_size,capacity,sliding=allow_sliding,bits=bits),
+                         budget_bytes,target_window=target_window,min_window=min_window,
+                         allowed_bits=allowed_bits,allow_sliding=allow_sliding)
+
 
 def migrate(model,cache,policy,*,session_id,model_revision,
             allow_eviction=False,allow_requantization=False):
