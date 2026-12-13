@@ -3,6 +3,8 @@ on:
   push:
     branches: [fix/canonical-core-stabilization]
     paths:
+      - 'training/lmtp_flax_trainer.py'
+      - 'tests/unit/test_lmtp_trainer_contract.py'
       - 'models/cama_policy.py'
       - 'models/selective_scan.py'
       - 'tests/unit/test_scan_contract.py'
@@ -23,6 +25,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install 'jax[cpu]==0.4.38' pytest pytest-cov
+      - run: pip install 'jax[cpu]==0.4.38' flax==0.10.2 optax==0.2.4 pytest pytest-cov
       - run: python -m pytest --noconftest -o addopts='' -o filterwarnings='' tests/unit/test_cama_policy.py tests/unit/test_cache_codec_contract.py tests/unit/test_scan_contract.py --cov=models/ --cov-branch --cov-report=term-missing --cov-config=/dev/null
       - run: python scripts/check_cama_mutations.py
