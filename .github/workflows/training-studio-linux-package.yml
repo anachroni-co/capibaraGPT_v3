@@ -1,0 +1,35 @@
+name: Training Studio Linux package
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feat/training-studio-hpc']
+    paths:
+      - 'scripts/desktop/**'
+      - '.github/workflows/training-studio-linux-package.yml'
+permissions:
+  contents: read
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '27'
+          elixir-version: '1.17'
+      - run: sudo apt-get update && sudo apt-get install -y python3-venv libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libsecret-tools
+      - run: mix local.hex --force && mix local.rebar --force
+      - run: bash scripts/desktop/build-linux-deb.sh
+      - run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          dpkg-deb --info *.deb
+          sudo apt-get install -y ./capibara-training-studio_0.1.0_amd64.deb
+          cd /opt/capibara-training-studio/controller
+          ../venv/bin/python -c 'from services.training.app import app_factory; from services.training.local_dispatcher import dispatch'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: training-studio-linux-amd64-candidate
+          path: dist/
+          retention-days: 7

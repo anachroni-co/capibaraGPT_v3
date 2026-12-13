@@ -13,7 +13,7 @@ fn trusted_path(name: &str, directory: bool) -> io::Result<PathBuf> {
     if !path.is_absolute() || (if directory { !path.is_dir() } else { !path.is_file() }) {
         return Err(invalid("Expected an absolute trusted local path"));
     }
-    path.canonicalize()
+    if directory { path.canonicalize() } else { Ok(path) }
 }
 
 fn require_free(port: u16) -> io::Result<()> {
@@ -34,7 +34,8 @@ impl Services {
     pub fn start() -> io::Result<Self> {
         let repo = trusted_path("CAPIBARA_DESKTOP_REPO", true)?;
         let python = trusted_path("CAPIBARA_DESKTOP_PYTHON", false)?;
-        let mix = trusted_path("CAPIBARA_DESKTOP_MIX", false)?;
+        let release_mode=env::var("CAPIBARA_DESKTOP_RELEASE").as_deref()==Ok("1");
+        let launcher=trusted_path(if release_mode {"CAPIBARA_DESKTOP_PHOENIX"} else {"CAPIBARA_DESKTOP_MIX"},false)?;
         let profile = trusted_path("CAPIBARA_TRAINING_PROFILE", false)?;
         let credentials=crate::credentials::Credentials::load()?;
         // Use the canonical trusted deployment profile's directory for the lock.
@@ -69,9 +70,13 @@ impl Services {
             .env_remove("STUDIO_PASSWORD").env_remove("SECRET_KEY_BASE");
         services.spawn(api)?;
         services.wait_ready(&client,8890,&token,false,&nonce)?;
-        let mut phoenix = Command::new(mix);
-        phoenix.current_dir(repo.join("apps/training_studio")).args(["phx.server"])
-            .env("MIX_ENV","dev").env("PHX_SERVER","true")
+        let mut phoenix = Command::new(launcher);
+        if release_mode {
+            phoenix.current_dir(&repo).arg("start").env_remove("MIX_ENV");
+        } else {
+            phoenix.current_dir(repo.join("apps/training_studio")).arg("phx.server").env("MIX_ENV","dev");
+        }
+        phoenix.env("PHX_SERVER","true")
             .env("TRAINING_API_TOKEN",token)
             .env("STUDIO_PASSWORD",&password)
             .env("SECRET_KEY_BASE",credentials.session_key)
