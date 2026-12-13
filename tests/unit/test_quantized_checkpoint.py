@@ -52,3 +52,35 @@ def test_precision_policy_cannot_downgrade_embedding(tmp_path):
     with pytest.raises(ValueError,match="minimum precision"):
         save_checkpoint(tmp_path/"bad",{"embed":{"embedding":np.ones((64,64),np.float32)}},
                         model_config={},source_revision="test",precision_policy=lambda p,x:4)
+
+
+@pytest.mark.parametrize("fault",["hash","version","filename","shape","dtype","scale","nan_scale","duplicate","path","empty"])
+def test_reject_invalid_bundle(tmp_path,fault):
+    import json,hashlib
+    root=save_checkpoint(tmp_path/"bundle",{"mamba_0":{"Dense_0":{"kernel":np.ones((2,8),np.float32)}}},
+                         model_config={},source_revision="test",group_size=8)
+    manifest=root/"manifest.json"
+    m=json.loads(manifest.read_text())
+    e=m["entries"][0]
+    target=root/e["file"]
+    if fault=="hash": e["sha256"]="0"*64
+    elif fault=="version": m["version"]=2
+    elif fault=="filename": e["file"]="../outside.npz"
+    elif fault=="shape": e["shape"][0]=0
+    elif fault=="duplicate":
+        import shutil
+        shutil.copy(target,root/"00000001.npz")
+        m["entries"].append(dict(e,file="00000001.npz"))
+    elif fault=="path": e["path"]=["bad/key"]
+    elif fault=="empty": m["entries"]=[]
+    else:
+        with np.load(target,allow_pickle=False) as data:
+            c,s=data["codes"],data["scales"]
+        if fault=="dtype": c=c.astype(np.int16)
+        elif fault=="scale": s.fill(0)
+        elif fault=="nan_scale": s.fill(np.nan)
+        np.savez(target,codes=c,scales=s)
+        e["sha256"]=hashlib.sha256(target.read_bytes()).hexdigest()
+    manifest.write_text(json.dumps(m))
+    with pytest.raises(ValueError):
+        load_checkpoint(root,packed=True)
