@@ -4,6 +4,8 @@ on:
     branches: [fix/canonical-core-stabilization]
     paths:
       - 'models/cama_policy.py'
+      - 'models/cache_quantization.py'
+      - 'tests/unit/test_cache_codec_contract.py'
       - 'tests/unit/test_cama_policy.py'
       - 'scripts/check_cama_mutations.py'
       - '.github/workflows/core-mutation.yml'
@@ -20,5 +22,5 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install numpy pytest pytest-cov
-      - run: python -m pytest -o addopts='' tests/unit/test_cama_policy.py --cov=models.cama_policy --cov-branch --cov-report=term-missing
+      - run: python -m pytest --noconftest -o addopts='' -o filterwarnings='' tests/unit/test_cama_policy.py tests/unit/test_cache_codec_contract.py --cov=models.cama_policy --cov=models.cache_quantization --cov-branch --cov-report=term-missing
       - run: python scripts/check_cama_mutations.py
