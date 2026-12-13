@@ -83,3 +83,19 @@ def test_runtime(tmp_path,tied,bits,backend):
         np.testing.assert_array_equal(dequantize(before,4,4,np.float32),after)
     assert a.states[0] is old and a.position==5
     assert np.isfinite(a.step(np.array([1]))).all()
+
+    from models.cama_validation import evaluate
+    a.reset()
+    a.apply_memory_policy(MemoryPolicy(3,0,True,0))
+    def migrate(runtime,position):
+        if position in (1,3):
+            runtime.apply_memory_policy(MemoryPolicy(3,8 if position==1 else 4,True,0),allow_requantization=True)
+    report=evaluate(b,a,ids,migration=migrate)
+    assert report["quality"]["tokens"]==4
+    assert np.isfinite(list(report["quality"].values())).all()
+    assert report["quality"]["kl"]>=0
+    assert 0<=report["quality"]["top1_agreement"]<=1
+    assert report["requantizations"]==2
+    assert report["candidate_logical"]["cache"]<report["reference_logical"]["cache"]
+    with pytest.raises(ValueError,match="limit"):
+        a.apply_memory_policy(MemoryPolicy(3,8,True,0),allow_requantization=True)
