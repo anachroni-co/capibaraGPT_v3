@@ -46,6 +46,15 @@ def main():
     if cfg.get("managed_dataset_root") and policy.enabled():
         lifecycle=DatasetLifecycle(catalog,DatasetTransfer(catalog,GuardedTransport(SSHClient(cfg["ssh_alias"]),policy),cfg["managed_dataset_root"]))
         queues["dataset_tasks"]=DatasetQueue(lifecycle)
+    # A specific, persisted recovery authorization is the only exception
+    # to the ordinary unresolved-queue block.
+    if "dataset_tasks" in queues:
+        with closing(sqlite3.connect(catalog.path)) as db:
+            requested=db.execute("SELECT 1 FROM dataset_resume_requests LIMIT 1").fetchone()
+        if requested:
+            ident=queues["dataset_tasks"].dispatch_resume(policy)
+            print(json.dumps({"state":"COMPLETED" if ident is not None else "IDLE","task_id":ident}))
+            return
     print(json.dumps(dispatch(queues,catalog.path)))
 
 

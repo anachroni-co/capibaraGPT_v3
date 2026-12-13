@@ -14,6 +14,8 @@ class DatasetQueue:
                 id INTEGER PRIMARY KEY, digest TEXT NOT NULL, action TEXT NOT NULL,
                 state TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 finished_at TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS dataset_resume_requests (
+                task_id INTEGER PRIMARY KEY, requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS dataset_task_active
                 ON dataset_tasks(digest) WHERE state IN ('QUEUED','RUNNING','UNCERTAIN')""")
 
@@ -84,6 +86,7 @@ class DatasetQueue:
                 action=="handoff" and phase=="LOCAL_CLEANUP_PENDING" and owner=="gpfs" and locator==destination)
             if not valid:
                 raise ValueError("No matching committed lifecycle receipt")
+            db.execute("DELETE FROM dataset_resume_requests WHERE task_id=?",(ident,))
             db.execute("UPDATE dataset_tasks SET state='COMPLETED',finished_at=CURRENT_TIMESTAMP WHERE id=?",(ident,))
             return ident
 
@@ -92,19 +95,50 @@ class DatasetQueue:
         if remote_stopped is not True:
             raise ValueError("Confirm earlier remote transfer has stopped")
         with worker_lock(self.path):
+            return self._resume_interrupted(ident,remote_stopped=remote_stopped)
+
+    def _resume_interrupted(self,ident,*,remote_stopped=False):
+        if remote_stopped is not True:
+            raise ValueError("Explicit confirmation required")
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("""SELECT t.digest,t.action,t.state,h.state
+                FROM dataset_tasks t LEFT JOIN dataset_handoffs h ON t.digest=h.digest WHERE t.id=?""",(ident,)).fetchone()
+            if not row or row[1]!="stage" or row[2] not in ("RUNNING","UNCERTAIN") or row[3]!="TRANSFERRING":
+                raise ValueError("Only interrupted staging can be resumed")
+            db.execute("DELETE FROM dataset_resume_requests WHERE task_id=?",(ident,))
+            db.execute("UPDATE dataset_tasks SET state='RUNNING',finished_at=NULL WHERE id=?",(ident,))
+        try:
+            result=self.lifecycle.reconcile(row[0],controller_stopped=True)
+            if result["state"]!="REMOTE_VERIFIED":
+                raise ValueError("Unexpected reconciliation result")
+        except Exception:
+            self._finish(ident,"UNCERTAIN")
+            raise
+        self._finish(ident,"COMPLETED")
+        return ident
+
+    def request_resume(self,ident,*,remote_stopped=False):
+        if remote_stopped is not True:
+            raise ValueError("Confirm earlier remote transfer has stopped")
+        with worker_lock(self.path),closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("""SELECT t.action,t.state,h.state,h.destination,t.digest
+                FROM dataset_tasks t JOIN dataset_handoffs h ON t.digest=h.digest WHERE t.id=?""",(ident,)).fetchone()
+            if not row or row[0]!="stage" or row[1] not in ("RUNNING","UNCERTAIN") or row[2]!="TRANSFERRING" or row[3]!=f"{self.lifecycle.transfer.root}/{row[4]}/dataset-manifest.json":
+                raise ValueError("Interrupted staging required")
+            db.execute("INSERT OR IGNORE INTO dataset_resume_requests(task_id) VALUES (?)",(ident,))
+            return ident
+
+    def dispatch_resume(self,policy):
+        """Consume explicit authorization exactly once; never retry implicitly."""
+        with worker_lock(self.path):
+            policy.require()
             with closing(sqlite3.connect(self.path)) as db,db:
                 db.execute("BEGIN IMMEDIATE")
-                row=db.execute("""SELECT t.digest,t.action,t.state,h.state
-                    FROM dataset_tasks t LEFT JOIN dataset_handoffs h ON t.digest=h.digest WHERE t.id=?""",(ident,)).fetchone()
-                if not row or row[1]!="stage" or row[2] not in ("RUNNING","UNCERTAIN") or row[3]!="TRANSFERRING":
-                    raise ValueError("Only interrupted staging can be resumed")
-                db.execute("UPDATE dataset_tasks SET state='RUNNING',finished_at=NULL WHERE id=?",(ident,))
-            try:
-                result=self.lifecycle.reconcile(row[0],controller_stopped=True)
-                if result["state"]!="REMOTE_VERIFIED":
-                    raise ValueError("Unexpected reconciliation result")
-            except Exception:
-                self._finish(ident,"UNCERTAIN")
-                raise
-            self._finish(ident,"COMPLETED")
-            return ident
+                row=db.execute("SELECT task_id FROM dataset_resume_requests ORDER BY task_id LIMIT 1").fetchone()
+                if not row:
+                    return None
+                ident=row[0]
+                db.execute("DELETE FROM dataset_resume_requests WHERE task_id=?",(ident,))
+            return self._resume_interrupted(ident,remote_stopped=True)

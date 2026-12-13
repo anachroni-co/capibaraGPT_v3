@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil)
     {:ok, if(connected?(socket), do: socket |> refresh() |> load_connectivity(), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -186,6 +186,24 @@ defmodule TrainingStudioWeb.DashboardLive do
   def handle_event("connectivity_disable", _, socket) do
     {:noreply, change_connectivity(socket, false)}
   end
+  def handle_event("worker_ask", %{"id" => raw, "action" => action}, socket) when action in ["reconcile","resume"] do
+    rows = get_in(socket.assigns.worker_status || %{}, ["queues","dataset","unresolved"]) || []
+    case Integer.parse(raw) do
+      {id, ""} ->
+        if Enum.any?(rows, &(&1["id"] == id)), do: {:noreply, assign(socket, worker_confirm: {id,action})}, else: {:noreply,socket}
+      _ -> {:noreply,socket}
+    end
+  end
+  def handle_event("worker_dismiss", _, socket), do: {:noreply, assign(socket, worker_confirm: nil)}
+  def handle_event("worker_confirm", _, %{assigns: %{worker_confirm: {id,action}}} = socket) do
+    body = if action == "resume", do: %{remote_stopped: true}, else: %{confirmed: true}
+    socket = assign(socket, worker_confirm: nil)
+    case ApiClient.request(:post, "/workers/dataset/#{id}/#{action}", body) do
+      {:ok, _} -> {:noreply, assign(socket, worker_status: nil, worker_error: nil, notice: "Operación aceptada; actualiza el estado de colas")}
+      {:error, e} -> {:noreply, assign(socket, worker_error: e)}
+    end
+  end
+  def handle_event("worker_confirm", _, socket), do: {:noreply,socket}
   def handle_event("worker_status", _, socket) do
     case ApiClient.request(:get, "/workers/status") do
       {:ok, result} -> {:noreply, assign(socket, worker_status: result, worker_error: nil)}
@@ -533,8 +551,17 @@ defmodule TrainingStudioWeb.DashboardLive do
           <article :for={{kind, queue} <- @worker_status["queues"]}>
             <h3><%= kind %></h3>
             <p :for={{state, count} <- queue["counts"]}><%= state %>: <%= count %></p>
-            <p :for={task <- queue["unresolved"]}>Operación #<%= task["id"] %> · <%= task["state"] %></p>
+            <div :for={task <- queue["unresolved"]}>Operación #<%= task["id"] %> · <%= task["state"] %>
+              <button :if={kind == "dataset"} phx-click="worker_ask" phx-value-id={task["id"]} phx-value-action="reconcile">Recuperar recibo</button>
+              <button :if={kind == "dataset" && @connectivity && @connectivity["remote_enabled"]} phx-click="worker_ask" phx-value-id={task["id"]} phx-value-action="resume">Autorizar reanudación</button>
+            </div>
           </article>
+        </div>
+        <div :if={@worker_confirm}>
+          <p>Operación #<%= elem(@worker_confirm,0) %></p>
+          <p :if={elem(@worker_confirm,1) == "resume"}>Confirma únicamente si has comprobado que la transferencia remota anterior terminó. El worker verificará los archivos existentes.</p>
+          <p :if={elem(@worker_confirm,1) == "reconcile"}>Recuperar solo un recibo persistido, sin conexión SSH.</p>
+          <button phx-click="worker_confirm">Confirmar</button><button phx-click="worker_dismiss">Cancelar</button>
         </div>
       </section>
       <section id="cpu-preparation"><h2>Preparación CPU local</h2>

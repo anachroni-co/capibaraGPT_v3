@@ -100,3 +100,26 @@ def test_recovery_rejects_mismatched_receipt(tmp_path):
     with pytest.raises(ValueError,match="matching committed"):
         q.reconcile_committed(ident)
     assert q.list()[0]["state"]=="UNCERTAIN"
+
+
+def test_resume_authorization_consumed_once(tmp_path):
+    from services.training.connectivity import Connectivity
+    d,c,t,q=setup(tmp_path)
+    ident=q.enqueue(d,"stage")
+    t.stage.side_effect=RuntimeError("network")
+    with pytest.raises(RuntimeError):
+        q.run_one()
+    with pytest.raises(ValueError):
+        q.request_resume(ident)
+    q.request_resume(ident,remote_stopped=True)
+    policy=Connectivity(c.path)
+    with pytest.raises(RuntimeError):
+        q.dispatch_resume(policy)
+    policy.set(True)
+    with pytest.raises(RuntimeError):
+        q.dispatch_resume(policy)
+    assert q.dispatch_resume(policy) is None
+    t.stage.side_effect=None
+    q.request_resume(ident,remote_stopped=True)
+    assert q.dispatch_resume(policy)==ident
+    assert q.list()[0]["state"]=="COMPLETED"

@@ -142,6 +142,29 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         except ValueError:
             raise HTTPException(409,"Dataset operation rejected") from None
 
+    @app.post("/workers/dataset/{task_id}/reconcile")
+    def reconcile_dataset_task(task_id: int, request: dict):
+        if dataset_queue is None or task_id<1:
+            raise HTTPException(409,"Dataset task unavailable")
+        if request!={"confirmed":True} or request.get("confirmed") is not True:
+            raise HTTPException(422,"Explicit confirmation required")
+        try:
+            return {"task_id":dataset_queue.reconcile_committed(task_id),"state":"COMPLETED"}
+        except ValueError:
+            raise HTTPException(409,"No matching receipt or worker busy") from None
+
+    @app.post("/workers/dataset/{task_id}/resume",status_code=202)
+    def resume_dataset_task(task_id: int,request: dict):
+        require_online()
+        if dataset_queue is None or task_id<1:
+            raise HTTPException(409,"Dataset task unavailable")
+        if request!={"remote_stopped":True} or request.get("remote_stopped") is not True:
+            raise HTTPException(422,"Confirm previous remote transfer stopped")
+        try:
+            return {"task_id":dataset_queue.request_resume(task_id,remote_stopped=True),"state":"RESUME_AUTHORIZED"}
+        except ValueError:
+            raise HTTPException(409,"Resume rejected or worker busy") from None
+
     @app.get("/workers/status")
     def local_worker_status():
         return worker_status(store.path)
