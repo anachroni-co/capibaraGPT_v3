@@ -16,7 +16,9 @@ def test_estimated_cost():
 
 
 def test_unknown_tokenizer_blocks_overlay():
-    assert not comparability([row(tokenizer=None),row(tokenizer=None)])["loss_overlay_allowed"]
+    result=comparability([row(tokenizer=None),row(tokenizer=None)])
+    assert not result["loss_overlay_allowed"]
+    assert result["reason"]=="missing_dataset_or_tokenizer_evidence"
 
 
 def test_distinct_dataset_blocks_overlay():
