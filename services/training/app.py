@@ -17,6 +17,7 @@ from .managed_datasets import ManagedDatasets
 from .dataset_lifecycle import DatasetLifecycle
 from .dataset_transfer import DatasetTransfer
 from .dataset_queue import DatasetQueue
+from .cpu_queue import configured_cpu_queue
 
 
 def app_factory():
@@ -25,7 +26,7 @@ def app_factory():
     if profile.total_gpu_minutes is None:
         raise ValueError("Configure total_gpu_minutes before enabling submissions")
     transport = SSHClient(cfg["ssh_alias"])
-    store, registry, _, catalog = configured_database(cfg)
+    store, registry, ledger, catalog = configured_database(cfg)
     managed = None
     lifecycle = None
     if cfg.get('managed_dataset_root'):
@@ -34,7 +35,7 @@ def app_factory():
     return create_app(token=os.environ["CAPIBARA_TRAINING_TOKEN"],
         store=store, profile=profile,
         datasets=cfg.get("datasets",{}), managed_datasets=managed, dataset_lifecycle=lifecycle, dataset_queue=DatasetQueue(lifecycle) if lifecycle else None,
-        atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
+        cpu_queue=configured_cpu_queue(cfg,ledger,catalog), atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
         sync_outbox=SyncOutbox(store.path), budget_view=BudgetView(registry,profile), accounting_journal=AccountingJournal(store.path),
         profile_view=HPCProfileView(profile,transport,cfg.get("datasets",{})),
         provider_factory=lambda resolve: MareNostrumProvider(profile, transport, registry, resolve,

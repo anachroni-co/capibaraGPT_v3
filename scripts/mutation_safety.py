@@ -83,6 +83,9 @@ MUTANTS = [
     ("cleanup-remote-verification", "services/training/dataset_cleanup.py",
      "self._verify_remote(digest,row,entries)", "pass",
      "tests/unit/test_hpc_dataset_cleanup.py"),
+    ("cpu-uncertain-block", "services/training/cpu_queue.py",
+     "WHERE state IN ('RUNNING','UNCERTAIN')", "WHERE state='RUNNING'",
+     "tests/unit/test_hpc_cpu_queue.py"),
 ]
 
 

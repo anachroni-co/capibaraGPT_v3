@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil)
     {:ok, if(connected?(socket), do: refresh(socket), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -151,6 +151,30 @@ defmodule TrainingStudioWeb.DashboardLive do
     else
       {:noreply, socket |> assign(hpc_preflight: nil, hpc_error: nil)
         |> start_remote(:hpc_preflight, :post, "/hpc/preflight")}
+    end
+  end
+  def handle_event("cpu_options", _, socket) do
+    case ApiClient.request(:get, "/cpu/options") do
+      {:ok, result} -> {:noreply, assign(socket, cpu_options: result, cpu_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, cpu_error: e)}
+    end
+  end
+  def handle_event("cpu_tasks", _, socket) do
+    case ApiClient.request(:get, "/cpu/tasks") do
+      {:ok, %{"tasks" => rows}} -> {:noreply, assign(socket, cpu_tasks: rows, cpu_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, cpu_error: e)}
+      _ -> {:noreply, assign(socket, cpu_error: "Respuesta inesperada")}
+    end
+  end
+  def handle_event("cpu_prepare", %{"cpu" => params}, socket) do
+    case Integer.parse(params["shard_tokens"] || "") do
+      {size, ""} ->
+        body = %{documents: params["documents"] || [], model: params["model"], shard_tokens: size}
+        case ApiClient.request(:post, "/cpu/tasks", body) do
+          {:ok, _} -> {:noreply, assign(socket, cpu_error: nil, notice: "Preparación CPU en cola")}
+          {:error, e} -> {:noreply, assign(socket, cpu_error: e)}
+        end
+      _ -> {:noreply, assign(socket, cpu_error: "Tamaño de shard inválido")}
     end
   end
   def handle_event("dataset_tasks", _, socket) do
@@ -441,6 +465,20 @@ defmodule TrainingStudioWeb.DashboardLive do
           <button type="submit">Estimar reserva</button>
         </form>
         <p :if={@budget_estimate}>Estimación: <%= gpu_hours(@budget_estimate["requested_gpu_minutes"]) %> GPU-h · <%= if @budget_estimate["fits"], do: "Dentro del presupuesto observado", else: "Presupuesto insuficiente o no conciliado" %>. No reserva recursos.</p>
+      </section>
+      <section id="cpu-preparation"><h2>Preparación CPU local</h2>
+        <button phx-click="cpu_options">Consultar entradas autorizadas</button>
+        <button phx-click="cpu_tasks">Consultar operaciones CPU</button>
+        <p :if={@cpu_error} role="alert"><%= @cpu_error %></p>
+        <form :if={@cpu_options && @cpu_options["enabled"]} phx-submit="cpu_prepare">
+          <label>Documentos<select multiple name="cpu[documents][]" required><option :for={d <- @cpu_options["documents"]} value={d}><%= d %></option></select></label>
+          <label>SentencePiece<select name="cpu[model]" required><option :for={m <- @cpu_options["models"]} value={m}><%= m %></option></select></label>
+          <label>Tokens por shard<input type="number" name="cpu[shard_tokens]" value="1000000" min="2" max="10000000" required/></label>
+          <p>Normalización NFC · deduplicación exacta · CPU únicamente.</p>
+          <button type="submit">Encolar preparación</button>
+        </form>
+        <p :if={@cpu_options && !@cpu_options["enabled"]}>Preparación local deshabilitada.</p>
+        <article :for={task <- @cpu_tasks}><p>#<%= task["id"] %> · <%= task["state"] %></p><p :if={task["dataset_sha256"]}>Dataset: <%= task["dataset_sha256"] %></p></article>
       </section>
       <section id="dataset-lifecycle"><h2>Ciclo de vida de datasets</h2>
         <button phx-click="dataset_lifecycle">Consultar catálogo local y GPFS</button>
