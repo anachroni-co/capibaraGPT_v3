@@ -31,11 +31,23 @@ SCAN_MUTATIONS=[
     ("state = a * state + q","state = a * state - q"),
     ("b * q + r","a * r + q"),
 ]
-def check(module,test,mutations):
+ATTENTION_MUTATIONS=[
+    ("scores*scale","scores"),
+    ("jnp.maximum(m,jnp.max(scores,axis=-1))","jnp.minimum(m,jnp.max(scores,axis=-1))"),
+    ("alpha=jnp.exp(m-safe)","alpha=jnp.ones_like(m)"),
+    ("z*alpha+jnp.sum(w,axis=-1)","z+jnp.sum(w,axis=-1)"),
+    ("out*alpha[...,None]","out"),
+    ("scores*scale,-jnp.inf","scores*scale,100."),
+    ("jnp.exp(scores-safe[...,None]),0.","jnp.exp(scores-safe[...,None]),1."),
+    ("jnp.where(z>0,z,1.)","jnp.ones_like(z)"),
+]
+def check(module,test,mutations,dependencies=()):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         (root/"models").mkdir()
         (root/"tests").mkdir()
+        for dep in dependencies:
+            shutil.copy(ROOT/"models"/dep,root/"models"/dep)
         source=root/"models"/module
         original=(ROOT/"models"/module).read_text()
         shutil.copy(ROOT/"tests/unit"/test,root/"tests"/test)
@@ -58,7 +70,8 @@ def main():
     a=check("cama_policy.py","test_cama_policy.py",MUTATIONS)
     b=check("cache_quantization.py","test_cache_codec_contract.py",CODEC_MUTATIONS)
     c=check("selective_scan.py","test_scan_contract.py",SCAN_MUTATIONS)
-    return a or b or c
+    d=check("quantized_attention.py","test_block_attention_numpy.py",ATTENTION_MUTATIONS,("cache_quantization.py",))
+    return a or b or c or d
 
 if __name__=="__main__":
     sys.exit(main())
