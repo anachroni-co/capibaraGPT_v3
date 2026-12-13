@@ -86,6 +86,9 @@ MUTANTS = [
     ("cpu-uncertain-block", "services/training/cpu_queue.py",
      "WHERE state IN ('RUNNING','UNCERTAIN')", "WHERE state='RUNNING'",
      "tests/unit/test_hpc_cpu_queue.py"),
+    ("offline-transport-guard", "services/training/connectivity.py",
+     "if not self.enabled():", "if False:",
+     "tests/unit/test_hpc_connectivity.py"),
 ]
 
 

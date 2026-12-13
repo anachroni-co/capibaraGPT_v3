@@ -20,7 +20,7 @@ from .research_dashboard import research_series, comparability
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None, cpu_queue=None):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None, cpu_queue=None, connectivity=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -52,6 +52,22 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         if not attempts or not attempts[-1]["job_id"]:
             raise HTTPException(409, "No confirmed scheduler job for latest attempt")
         return JobRef(provider.name, attempts[-1]["job_id"])
+
+    def require_online():
+        if connectivity is not None and not connectivity.enabled():
+            raise HTTPException(409,"Offline mode: remote operation disabled")
+
+    @app.get("/connectivity")
+    def connectivity_status():
+        return connectivity.describe() if connectivity else {"remote_enabled":True,"reachability":"not_checked","scope":"legacy_unmanaged"}
+
+    @app.post("/connectivity")
+    def change_connectivity(request: dict):
+        if connectivity is None:
+            raise HTTPException(409,"Connectivity policy unavailable")
+        if set(request)!={"remote_enabled"} or type(request["remote_enabled"]) is not bool:
+            raise HTTPException(422,"Explicit Boolean permission required")
+        return connectivity.set(request["remote_enabled"])
 
     @app.get("/desktop/ready")
     def desktop_ready():
@@ -94,6 +110,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.post("/hpc/preflight")
     def hpc_preflight():
+        require_online()
         if profile_view is None:
             raise HTTPException(409,"Profile view unavailable")
         try:
@@ -172,6 +189,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.post("/experiments/{ident}/submit")
     def submit(ident: str):
+        require_online()
         get(ident)
         if not atomic_submissions and not store.claim(ident):
             raise HTTPException(409, "Already submitted or requires reconciliation")
@@ -188,6 +206,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.get("/experiments/{ident}/status")
     def status(ident: str):
+        require_online()
         job = ref(ident)
         try:
             observed = provider.status(job)
@@ -200,6 +219,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.post("/experiments/{ident}/cancel", status_code=202)
     def cancel(ident: str):
+        require_online()
         job = ref(ident)
         try:
             provider.cancel(job)
@@ -209,6 +229,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.get("/clusters/{cluster_id}/health")
     def health(cluster_id: str):
+        require_online()
         if cluster_id != provider.name:
             raise HTTPException(404, "Cluster not found")
         try:
@@ -218,6 +239,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.get("/experiments/{ident}/logs")
     def logs(ident: str, stream: str = Query("out", pattern="^(out|err)$")):
+        require_online()
         job = ref(ident)
         try:
             content = provider.logs(job, stream)
@@ -227,6 +249,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.get("/experiments/{ident}/metrics")
     def metrics(ident: str):
+        require_online()
         job = ref(ident)
         devices = get(ident)["specification"]["nodes"] * 4
         try:
@@ -237,6 +260,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.get("/experiments/{ident}/checkpoints")
     def checkpoints(ident: str):
+        require_online()
         job = ref(ident)
         try:
             return {"checkpoints": provider.checkpoints(job), "restore_verified": False}
@@ -245,6 +269,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.get("/experiments/{ident}/accounting")
     def accounting(ident: str):
+        require_online()
         job = ref(ident)
         try:
             return {"accounting": provider.accounting(job)}
@@ -253,6 +278,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.post("/experiments/{ident}/attempts/{number}/reconcile-accounting")
     def reconcile_accounting(ident: str, number: int):
+        require_online()
         get(ident)
         if accounting_journal is None:
             raise HTTPException(409,"Accounting reconciliation disabled")
@@ -278,6 +304,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.get("/research/comparison")
     def research_comparison(ids: list[str] = Query(..., min_length=2, max_length=4)):
+        require_online()
         if len(set(ids)) != len(ids):
             raise HTTPException(422,"Select distinct experiments")
         selected=[]
@@ -302,6 +329,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.get("/comparison")
     def compare(ids: list[str] = Query(..., min_length=2, max_length=4)):
+        require_online()
         if len(set(ids)) != len(ids):
             raise HTTPException(422, "Select distinct experiments")
         # Validate all references before any remote I/O.
@@ -326,6 +354,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.post("/experiments/{ident}/recover")
     def recover(ident: str, request: RecoveryRequest):
+        require_online()
         get(ident)
         if not enable_remote_resume:
             raise HTTPException(409, "Remote recovery disabled by deployment")
@@ -370,6 +399,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.post("/experiments/{ident}/attempts/{number}/runtime-evidence")
     def ingest_runtime(ident: str, number: int):
+        require_online()
         get(ident)
         if runtime_evidence is None:
             raise HTTPException(409, "Runtime evidence disabled")
@@ -417,6 +447,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.get("/experiments/{ident}/registry-export-v2")
     def registry_export_v2(ident: str):
+        require_online()
         envelope = snapshot_v2(ident)
         with preview_lock:
             key = (ident, envelope["sha256"])
@@ -443,6 +474,7 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
 
     @app.post("/experiments/{ident}/registry-queue-v2")
     def registry_queue_v2(ident: str):
+        require_online()
         if sync_outbox is None:
             raise HTTPException(409,"Publication queue disabled")
         envelope=snapshot_v2(ident)

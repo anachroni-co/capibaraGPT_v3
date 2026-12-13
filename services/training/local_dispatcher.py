@@ -9,6 +9,7 @@ from .cpu_queue import configured_cpu_queue
 from .dataset_queue import DatasetQueue
 from .dataset_lifecycle import DatasetLifecycle
 from .dataset_transfer import DatasetTransfer
+from .connectivity import Connectivity, GuardedTransport
 from training.hpc.remote.ssh_client import SSHClient
 
 
@@ -41,8 +42,9 @@ def main():
     cpu=configured_cpu_queue(cfg,ledger,catalog)
     if cpu is not None:
         queues["cpu_tasks"]=cpu
-    if cfg.get("managed_dataset_root"):
-        lifecycle=DatasetLifecycle(catalog,DatasetTransfer(catalog,SSHClient(cfg["ssh_alias"]),cfg["managed_dataset_root"]))
+    policy=Connectivity(catalog.path)
+    if cfg.get("managed_dataset_root") and policy.enabled():
+        lifecycle=DatasetLifecycle(catalog,DatasetTransfer(catalog,GuardedTransport(SSHClient(cfg["ssh_alias"]),policy),cfg["managed_dataset_root"]))
         queues["dataset_tasks"]=DatasetQueue(lifecycle)
     print(json.dumps(dispatch(queues,catalog.path)))
 
