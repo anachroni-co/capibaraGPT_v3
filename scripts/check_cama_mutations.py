@@ -73,6 +73,17 @@ MATMUL_MUTATIONS=[
     ("weight.codes.dtype!=(np.uint8 if bits==4 else np.int8)","False"),
     ("width=min(g,cols-start)","width=g"),
 ]
+MAMBA_MUTATIONS=[
+    ("self.a=-np.exp","self.a=np.exp"),
+    ("window*self.conv","window*self.conv[::-1]"),
+    ("(valid&reset)","reset"),
+    ("window[:,1:,:]","window[:,:-1,:]"),
+    ("conv=silu(np.where(valid[:,None],conv,0.))","conv=np.where(valid[:,None],conv,0.)"),
+    ("dt=np.logaddexp(np.float32(0),self.project(raw,self.projections[2]))","dt=self.project(raw,self.projections[2])"),
+    ("(y+conv*self.skip)*silu(z)","(y+conv*self.skip)"),
+    ("y+conv*self.skip","y"),
+    ("self.projections[3])+x","self.projections[3])-x"),
+]
 def check(module,test,mutations,dependencies=()):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
@@ -111,7 +122,9 @@ def main():
     f=check("quantized_checkpoint.py","test_quantized_checkpoint.py",CHECKPOINT_MUTATIONS,(
         "weight_quantization.py","quantized_matmul.py","quantization_sensitivity.py"))
     g=check("quantized_matmul.py","test_quantized_matmul.py",MATMUL_MUTATIONS,("weight_quantization.py",))
-    return a or b or c or d or e or f or g
+    h=check("quantized_mamba.py","test_quantized_mamba.py",MAMBA_MUTATIONS,(
+        "quantized_dense.py","quantized_matmul.py","weight_quantization.py","cpu_scan.py"))
+    return a or b or c or d or e or f or g or h
 
 if __name__=="__main__":
     sys.exit(main())
