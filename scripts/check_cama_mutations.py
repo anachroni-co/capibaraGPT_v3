@@ -93,6 +93,18 @@ TRAINER_MUTATIONS=[
     ('"freeze": optax.set_to_zero()','"freeze": _make_optimizer(cfg, cfg.warmup_steps)'),
     ('return "heads" in','return "backbone" in'),
 ]
+ARM_MUTATIONS=[
+    ('("asimd",1)','("asimd",3)'),
+    ('("asimddp",20)','("asimddp",21)'),
+    ('("sve",22)','("sve",23)'),
+    ('("sve2",1)','("sve2",2)'),
+    ('("i8mm",13)','("i8mm",12)'),
+    ('("bf16",14)','("bf16",15)'),
+    ('sve and "sve2" in features','"sve2" in features'),
+    ('set.intersection(*rows)','set.union(*rows)'),
+    ('result & 0xffff','result'),
+    ('and platform.system()=="Linux"',''),
+]
 def check(module,test,mutations,dependencies=(),package="models"):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
@@ -135,7 +147,8 @@ def main():
     h=check("quantized_mamba.py","test_quantized_mamba.py",MAMBA_MUTATIONS,(
         "quantized_dense.py","quantized_matmul.py","weight_quantization.py","cpu_scan.py"))
     i=check("lmtp_flax_trainer.py","test_lmtp_trainer_contract.py",TRAINER_MUTATIONS,package="training")
-    return a or b or c or d or e or f or g or h or i
+    j=check("cpu_scan.py","test_arm_capability_contract.py",ARM_MUTATIONS)
+    return a or b or c or d or e or f or g or h or i or j
 
 if __name__=="__main__":
     sys.exit(main())
