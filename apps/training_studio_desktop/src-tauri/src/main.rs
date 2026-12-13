@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+mod supervisor;
+use std::sync::Mutex;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 const STUDIO_URL: &str = "http://127.0.0.1:4001/";
 
@@ -13,7 +15,10 @@ fn permitted_navigation(url: &tauri::Url) -> bool {
 }
 
 fn main() {
+    let supervised = std::env::var("CAPIBARA_DESKTOP_SUPERVISED").as_deref() == Ok("1");
+    let services = if supervised { Some(supervisor::Services::start().expect("Local services failed to start")) } else { None };
     tauri::Builder::default()
+        .manage(Mutex::new(services))
         .setup(|app| {
             let url = STUDIO_URL.parse()?;
             WebviewWindowBuilder::new(app, "studio", WebviewUrl::External(url))
@@ -25,8 +30,15 @@ fn main() {
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("Training Studio desktop failed");
+        .build(tauri::generate_context!())
+        .expect("Training Studio desktop failed")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Ok(mut services) = app.state::<Mutex<Option<supervisor::Services>>>().lock() {
+                    services.take();
+                }
+            }
+        });
 }
 
 #[cfg(test)]
