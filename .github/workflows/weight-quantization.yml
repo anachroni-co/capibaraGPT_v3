@@ -6,6 +6,8 @@ on:
       - 'models/quantized_matmul.py'
       - 'models/quantized_dense.py'
       - 'models/quantized_mamba.py'
+      - 'models/quantized_transformer.py'
+      - 'tests/unit/test_quantized_transformer.py'
       - 'models/cpu_scan.py'
       - 'tests/unit/test_quantized_mamba.py'
       - 'tests/unit/test_quantized_dense.py'
@@ -23,6 +25,8 @@ on:
       - 'models/quantized_matmul.py'
       - 'models/quantized_dense.py'
       - 'models/quantized_mamba.py'
+      - 'models/quantized_transformer.py'
+      - 'tests/unit/test_quantized_transformer.py'
       - 'models/cpu_scan.py'
       - 'tests/unit/test_quantized_mamba.py'
       - 'tests/unit/test_quantized_dense.py'
@@ -45,4 +49,4 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install numpy pytest
-      - run: python -m pytest -o addopts='' tests/unit/test_weight_quantization.py tests/unit/test_quantized_checkpoint.py tests/unit/test_quantization_sensitivity.py tests/unit/test_quantized_matmul.py tests/unit/test_quantized_dense.py tests/unit/test_quantized_mamba.py -v
+      - run: python -m pytest -o addopts='' tests/unit/test_weight_quantization.py tests/unit/test_quantized_checkpoint.py tests/unit/test_quantization_sensitivity.py tests/unit/test_quantized_matmul.py tests/unit/test_quantized_dense.py tests/unit/test_quantized_mamba.py tests/unit/test_quantized_transformer.py -v
