@@ -14,6 +14,7 @@ from .experiment_analysis import summarize
 from .registry_export import export_manifest
 from .runtime_evidence import RuntimeEvidenceStore
 from .registry_export_v2 import export_v2, collect_attempt
+from .remote_coordinator import RemoteCoordinator, CoordinatedProvider
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,8 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
             checkpoint_dir=f"{profile.experiment_root}/{ident}/checkpoints", **model)
         return cfg, Allocation(spec.nodes, spec.minutes)
 
-    provider = provider_factory(resolve)
+    coordinator = RemoteCoordinator()
+    provider = CoordinatedProvider(provider_factory(resolve), coordinator)
 
     def get(ident):
         try:
@@ -83,7 +85,14 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
     def hpc_preflight():
         if profile_view is None:
             raise HTTPException(409,"Profile view unavailable")
-        return profile_view.preflight()
+        try:
+            return coordinator.read((provider.name,"preflight"),profile_view.preflight,cache=False)
+        except Exception:
+            raise HTTPException(503,"Diagnostic unavailable") from None
+
+    @app.get("/hpc/query-coordinator")
+    def query_coordinator():
+        return coordinator.stats()
 
     @app.get("/datasets")
     def dataset_list():
@@ -198,8 +207,8 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
             raise HTTPException(409,"No confirmed attempt")
         job=JobRef(provider.name,selected["job_id"])
         try:
-            observed=provider.status(job)
-            result=accounting_journal.record(ident,number,job,observed,provider.accounting(job))
+            observed, allocation=provider.fresh_accounting(job)
+            result=accounting_journal.record(ident,number,job,observed,allocation)
         except ValueError:
             raise HTTPException(409,"Accounting evidence incomplete or conflicting") from None
         except Exception:

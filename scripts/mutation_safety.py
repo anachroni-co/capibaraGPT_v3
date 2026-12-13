@@ -62,6 +62,9 @@ MUTANTS = [
     ("hpc-partition-identity", "services/training/hpc_profile_view.py",
      'p.partition in [line.strip().rstrip("*") for line in output.splitlines()]', "True",
      "tests/unit/test_hpc_profile_view.py"),
+    ("stale-remote-cache", "services/training/remote_coordinator.py",
+     "if cache and self.epoch==epoch and not self.writers:", "if cache:",
+     "tests/unit/test_hpc_remote_coordinator.py"),
 ]
 
 
