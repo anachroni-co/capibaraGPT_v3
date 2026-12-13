@@ -10,7 +10,7 @@ def _digest(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f,"sha256").hexdigest()
 
-def save_checkpoint(directory, params, *, model_config, source_revision, group_size=64, default_bits=4):
+def save_checkpoint(directory, params, *, model_config, source_revision, group_size=64, default_bits=4, precision_policy=None):
     if not source_revision or default_bits not in (4,8) or group_size<=0 or group_size%2:
         raise ValueError("Invalid checkpoint policy")
     metadata=json.loads(json.dumps(model_config,allow_nan=False))
@@ -29,6 +29,11 @@ def save_checkpoint(directory, params, *, model_config, source_revision, group_s
             if not x.size or not np.isfinite(x).all():
                 raise ValueError("Invalid parameter")
             bits=candidate_bits("/".join(path),default=default_bits) if x.ndim==2 else 32
+            if precision_policy is not None and bits != 32:
+                selected = precision_policy("/".join(path), x)
+                if selected not in (4,8,32) or selected < bits:
+                    raise ValueError("Precision policy violates minimum precision")
+                bits = selected
             name=f"{len(entries):08d}.npz"
             target=root/name
             if bits==32:
@@ -44,7 +49,7 @@ def save_checkpoint(directory, params, *, model_config, source_revision, group_s
     (root/"manifest.json").write_text(json.dumps(manifest,indent=2,allow_nan=False),encoding="utf-8")
     return root
 
-def load_checkpoint(directory):
+def load_checkpoint(directory, *, packed=False):
     root=Path(directory)
     m=json.loads((root/"manifest.json").read_text(encoding="utf-8"))
     g=m["group_size"]
@@ -69,10 +74,10 @@ def load_checkpoint(directory):
                 c,s=data["codes"],data["scales"]
                 if c.shape!=(shape[0],groups,g*bits//8) or c.dtype!=(np.uint8 if bits==4 else np.int8) or s.shape!=(shape[0],groups,1) or s.dtype!=np.float32 or not np.isfinite(s).all() or np.any(s<=0):
                     raise ValueError("Invalid packed tensor")
-                x=dequantize_weight(PackedWeight(c,s,shape,bits,g))
+                x=PackedWeight(c,s,shape,bits,g) if packed else dequantize_weight(PackedWeight(c,s,shape,bits,g))
             else:
                 raise ValueError("Invalid precision")
-        if x.shape!=shape or not np.isfinite(x).all():
+        if x.shape!=shape or (not isinstance(x,PackedWeight) and not np.isfinite(x).all()):
             raise ValueError("Invalid reconstructed tensor")
         path=e["path"]
         if not path or any(not isinstance(k,str) or not k or "/" in k for k in path):
