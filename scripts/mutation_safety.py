@@ -53,6 +53,9 @@ MUTANTS = [
     ("tpu-budget-limit", "training/hpc/providers/google_tpu.py",
      "if units > self.profile.max_chip_minutes:", "if False:",
      "tests/unit/test_hpc_google_tpu.py"),
+    ("budget-estimate-limit", "services/training/budget_view.py",
+     "requested<=remaining", "True",
+     "tests/unit/test_hpc_budget_view.py"),
 ]
 
 

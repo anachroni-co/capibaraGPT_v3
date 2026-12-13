@@ -6,6 +6,8 @@ from training.hpc.compute_provider import JobRef, JobState, JobStatus
 from services.training.api import create_app
 from services.training.experiment_service import ExperimentStore
 from services.training.sync_outbox import SyncOutbox
+from services.training.budget_view import BudgetView
+from training.hpc.experiment_registry import ExperimentRegistry
 from services.training.runtime_evidence import RuntimeEvidenceStore
 
 
@@ -56,4 +58,4 @@ def app_factory():
                       store=ExperimentStore(db), profile=profile,
                       datasets={"ci-corpus": "/simulated/tokens"},
                       provider_factory=lambda _: SimulatedProvider(), enable_remote_resume=True,
-                      sync_outbox=SyncOutbox(db), runtime_evidence=RuntimeEvidenceStore(db))
+                      budget_view=BudgetView(ExperimentRegistry(db),profile), sync_outbox=SyncOutbox(db), runtime_evidence=RuntimeEvidenceStore(db))

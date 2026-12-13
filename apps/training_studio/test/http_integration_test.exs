@@ -18,6 +18,8 @@ defmodule TrainingStudioWeb.HttpIntegrationTest do
     assert html =~ "marenostrum5"
     assert html =~ "ci-corpus"
     refute html =~ token
+    assert render_click(view, "budget") =~ "Disponible para reservar: 8.00 GPU-h"
+    assert view |> form("form[phx-submit=budget_estimate]", allocation: %{nodes: "1", minutes: "30"}) |> render_submit() =~ "Estimación: 2.00 GPU-h"
 
     html = view |> form("form[phx-submit=create]", experiment: %{
       dataset_id: "ci-corpus", preset: "small", precision: "bf16",

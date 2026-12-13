@@ -18,7 +18,7 @@ from .registry_export_v2 import export_v2, collect_attempt
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -57,6 +57,21 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
     def clusters():
         return [{"id": provider.name, "max_nodes": profile.max_nodes,
                  "max_minutes": profile.max_minutes, "devices_per_node": 4}]
+
+    @app.get("/budget")
+    def budget(limit: int = Query(50,ge=1,le=100), offset: int = Query(0,ge=0)):
+        if budget_view is None:
+            raise HTTPException(409,"Budget view unavailable")
+        return budget_view.snapshot(limit,offset)
+
+    @app.get("/budget/estimate")
+    def budget_estimate(nodes: int = Query(...,ge=1), minutes: int = Query(...,ge=1)):
+        if budget_view is None:
+            raise HTTPException(409,"Budget view unavailable")
+        try:
+            return budget_view.estimate(nodes,minutes)
+        except ValueError:
+            raise HTTPException(422,"Allocation exceeds profile") from None
 
     @app.get("/datasets")
     def dataset_list():

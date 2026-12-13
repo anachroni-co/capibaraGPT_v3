@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil)
     {:ok, if(connected?(socket), do: refresh(socket), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -117,6 +117,24 @@ defmodule TrainingStudioWeb.DashboardLive do
       assign(socket, science_error: error)
     else
       assign(socket, monitor_error: error, polling: false)
+    end
+  end
+
+  def handle_event("budget", _, socket) do
+    case ApiClient.request(:get, "/budget") do
+      {:ok, result} -> {:noreply, assign(socket, budget: result, budget_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, budget: nil, budget_error: e)}
+    end
+  end
+  def handle_event("budget_estimate", %{"allocation" => %{"nodes" => n, "minutes" => m}}, socket) do
+    with {nodes, ""} when nodes > 0 <- Integer.parse(n),
+         {minutes, ""} when minutes > 0 <- Integer.parse(m) do
+      case ApiClient.request(:get, "/budget/estimate?nodes=#{nodes}&minutes=#{minutes}") do
+        {:ok, result} -> {:noreply, assign(socket, budget_estimate: result, budget_error: nil)}
+        {:error, e} -> {:noreply, assign(socket, budget_estimate: nil, budget_error: e)}
+      end
+    else
+      _ -> {:noreply, assign(socket, budget_estimate: nil, budget_error: "Asignación inválida")}
     end
   end
 
@@ -301,6 +319,9 @@ defmodule TrainingStudioWeb.DashboardLive do
     end)
   end
 
+  defp gpu_hours(nil), do: "N/D"
+  defp gpu_hours(minutes), do: :erlang.float_to_binary(minutes / 60, decimals: 2)
+
   def render(assigns) do
     ~H"""
     <header><h1>Capibara Training Studio</h1><p>Control de experimentos HPC</p></header>
@@ -312,6 +333,32 @@ defmodule TrainingStudioWeb.DashboardLive do
       <section><h2>Infraestructura</h2>
         <article :for={c <- @clusters}><strong><%= c["id"] %></strong> · hasta <%= c["max_nodes"] %> nodos · <%= c["max_minutes"] %> min por trabajo</article>
         <p>Catálogo configurado; no implica conexión verificada.</p>
+      </section>
+      <section id="hpc-budget"><h2>Presupuesto HPC</h2>
+        <p>Reservas acumuladas locales; no es el saldo oficial BSC ni consumo efectivo.</p>
+        <button phx-click="budget">Actualizar presupuesto</button>
+        <p :if={@budget_error} role="alert"><%= @budget_error %></p>
+        <div :if={@budget}>
+          <p>Presupuesto configurado: <%= gpu_hours(@budget["total_gpu_minutes"]) %> GPU-h</p>
+          <p>Reservado: <%= gpu_hours(@budget["reserved_gpu_minutes"]) %> GPU-h</p>
+          <p>Disponible para reservar: <%= gpu_hours(@budget["remaining_gpu_minutes"]) %> GPU-h</p>
+          <p>Sin recibo confirmado: <%= gpu_hours(@budget["unconfirmed_gpu_minutes"]) %> GPU-h</p>
+          <p :if={@budget["over_budget"]} role="alert">Reservas superiores al límite configurado.</p>
+          <p :if={@budget["legacy_unaccounted_jobs"] > 0} role="alert">Existen trabajos antiguos sin reserva conciliada.</p>
+          <p>Consumo efectivo: no conciliado.</p>
+          <meter :if={is_number(@budget["total_gpu_minutes"])} min="0" max={@budget["total_gpu_minutes"]} value={min(@budget["reserved_gpu_minutes"], @budget["total_gpu_minutes"])}></meter>
+          <details><summary>Primeras 50 reservas (<%= @budget["count"] %> totales)</summary>
+            <table><thead><tr><th>Experimento</th><th>Intento</th><th>GPU-h</th><th>SLURM</th></tr></thead>
+              <tbody><tr :for={r <- @budget["reservations"]}><td><%= r["experiment_id"] %></td><td><%= r["attempt"] %></td><td><%= gpu_hours(r["gpu_minutes"]) %></td><td><%= r["job_id"] || "Sin recibo" %></td></tr></tbody>
+            </table>
+          </details>
+        </div>
+        <form phx-submit="budget_estimate">
+          <label>Nodos<input name="allocation[nodes]" type="number" min="1" value="1" required/></label>
+          <label>Minutos<input name="allocation[minutes]" type="number" min="1" value="30" required/></label>
+          <button type="submit">Estimar reserva</button>
+        </form>
+        <p :if={@budget_estimate}>Estimación: <%= gpu_hours(@budget_estimate["requested_gpu_minutes"]) %> GPU-h · <%= if @budget_estimate["fits"], do: "Dentro del presupuesto observado", else: "Presupuesto insuficiente o no conciliado" %>. No reserva recursos.</p>
       </section>
       <section><h2>Nuevo experimento</h2>
         <form phx-submit="create">
