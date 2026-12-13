@@ -32,3 +32,14 @@ class SSHClient:
         # Exclusive creation: never overwrite a staged experiment.
         self.run(["sh", "-c", 'umask 077; set -C; cat > "$1"', "sh", path],
                  stdin=content)
+
+    def upload_file_new(self, path, source, *, timeout=1800):
+        """Stream bytes to an exclusively created remote file."""
+        if type(timeout) is not int or timeout < 1:
+            raise ValueError("Invalid transfer timeout")
+        command = shlex.join(["sh","-c",'umask 077; set -C; cat > "$1"',"sh",path])
+        with open(source,"rb") as stream:
+            subprocess.run(["ssh","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes",
+                "-o","ConnectTimeout=10","-o","ForwardAgent=no","-o","ClearAllForwardings=yes",
+                "-T",self.host_alias,command],stdin=stream,stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,check=True,timeout=timeout)

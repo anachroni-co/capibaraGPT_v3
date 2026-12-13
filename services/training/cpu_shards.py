@@ -72,7 +72,7 @@ def prepare_shards(corpus_sha,model_path,output_root,ledger,catalog,implementati
     model_sha=hashlib.sha256(model_bytes).hexdigest()
     sp=spm.SentencePieceProcessor(model_proto=model_bytes)
     vocab=sp.get_piece_size()
-    if vocab>model_vocab_size or vocab<len(SPECIAL) or any(sp.id_to_piece(i)!=piece for i,piece in enumerate(SPECIAL)):
+    if vocab>model_vocab_size or vocab<len(SPECIAL) or (sp.pad_id(),sp.unk_id(),sp.bos_id(),sp.eos_id())!=(0,1,2,3) or any(sp.id_to_piece(i)!=piece for i,piece in enumerate(SPECIAL[4:],4)):
         raise ValueError("Incompatible tokenizer vocabulary or special IDs")
     key=operation_key(input_sha256=corpus_sha,operation="sentencepiece_shards",
                       implementation_sha=implementation_sha,

@@ -68,6 +68,9 @@ MUTANTS = [
     ("unknown-tokenizer-comparison", "services/training/research_dashboard.py",
      "if None in datasets or None in tokenizers:", "if False:",
      "tests/unit/test_hpc_research_dashboard.py"),
+    ("remote-shard-conflict", "services/training/dataset_transfer.py",
+     "if result.split()[0:1]!=[expected]:", "if False:",
+     "tests/unit/test_hpc_dataset_transfer.py"),
 ]
 
 

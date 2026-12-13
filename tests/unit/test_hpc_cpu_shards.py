@@ -14,6 +14,7 @@ def setup(tmp_path):
     prefix=tmp_path/"model"
     spm.SentencePieceTrainer.train(input=str(p),model_prefix=str(prefix),model_type="bpe",
         vocab_size=32,hard_vocab_limit=False,pad_id=0,unk_id=1,bos_id=2,eos_id=3,
+        pad_piece='<pad>',unk_piece='<unk>',bos_piece='<bos>',eos_piece='<eos>',
         user_defined_symbols=list(SPECIAL[4:]),num_threads=1)
     _,_,ledger,catalog=open_local_database(tmp_path/"db")
     corpus=prepare_text(inspect_inputs([p]),tmp_path/"corpus",ledger,catalog,"a"*40)
