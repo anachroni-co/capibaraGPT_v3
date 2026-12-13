@@ -10,20 +10,61 @@ class CPUCapabilities:
     neon: bool
     sve: bool
     sve2: bool
+    dotprod: bool = False
+    i8mm: bool = False
+    bf16: bool = False
+    sve_vector_bytes: int | None = None
+    source: str = 'unknown'
+
+def _linux_arm_features():
+    import ctypes
+    libc=ctypes.CDLL(None,use_errno=True)
+    getauxval=libc.getauxval
+    getauxval.argtypes=[ctypes.c_ulong]
+    getauxval.restype=ctypes.c_ulong
+    ctypes.set_errno(0)
+    hw=getauxval(16)
+    if ctypes.get_errno(): raise OSError("AT_HWCAP unavailable")
+    ctypes.set_errno(0)
+    hw2=getauxval(26)
+    if ctypes.get_errno(): hw2=0
+    features={name for name,bit in (("asimd",1),("asimddp",20),("sve",22)) if hw & (1<<bit)}
+    features.update(name for name,bit in (("sve2",1),("i8mm",13),("bf16",14)) if hw2 & (1<<bit))
+    return features
+
+def _sve_length():
+    import ctypes
+    try:
+        prctl=ctypes.CDLL(None,use_errno=True).prctl
+        prctl.argtypes=[ctypes.c_int]+[ctypes.c_ulong]*4
+        prctl.restype=ctypes.c_int
+        result=prctl(51,0,0,0,0)
+        return result & 0xffff if result>=0 else None
+    except (OSError,AttributeError):
+        return None
 
 def detect_cpu():
-    arch = platform.machine().lower()
-    features = set()
-    if arch in ("aarch64","arm64"):
+    arch=platform.machine().lower()
+    features=set()
+    source="unknown"
+    if arch in ("aarch64","arm64") and platform.system()=="Linux":
         try:
-            rows = [set(line.split(":",1)[1].lower().split())
-                    for line in Path("/proc/cpuinfo").read_text().splitlines()
-                    if line.lower().startswith("features") and ":" in line]
-            if rows:
-                features = set.intersection(*rows)
-        except OSError:
-            pass
-    return CPUCapabilities(arch,"asimd" in features,"sve" in features,"sve2" in features)
+            features=_linux_arm_features()
+            source="auxv"
+        except (OSError,AttributeError):
+            try:
+                rows=[set(line.split(":",1)[1].lower().split())
+                      for line in Path("/proc/cpuinfo").read_text().splitlines()
+                      if line.lower().startswith("features") and ":" in line]
+                if rows:
+                    features=set.intersection(*rows)
+                    source="cpuinfo"
+            except OSError:
+                pass
+    sve="sve" in features
+    return CPUCapabilities(arch,"asimd" in features,sve,sve and "sve2" in features,
+                           "asimddp" in features,"i8mm" in features,"bf16" in features,
+                           _sve_length() if sve else None,source)
 
 def recurrent_step(dt,A,B,C,x,state,valid,reset):
     """Single token: dt,x [B,D], A [D,N], B,C [B,N], state [B,D,N]."""
