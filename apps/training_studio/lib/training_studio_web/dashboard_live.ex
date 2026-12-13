@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0)
     {:ok, if(connected?(socket), do: refresh(socket), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -33,6 +33,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   defp load_attempts(socket) do
     id = (socket.assigns.selected || %{})["id"]
+    socket = if id != socket.assigns.science_experiment, do: invalidate_remote(socket), else: socket
     socket = if id != socket.assigns.science_experiment, do: assign(socket, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: id), else: socket
     socket = assign(socket, attempts: [], recovery_enabled: false, recovery_step: nil, confirm: nil)
     case socket.assigns.selected do
@@ -56,8 +57,68 @@ defmodule TrainingStudioWeb.DashboardLive do
     match?(%{"number" => 2, "state" => "SUBMITTING", "job_id" => nil}, List.last(assigns.attempts))
   end
 
-  defp clear_monitor(socket), do: assign(socket, status: nil, metrics: [], logs: nil,
+  defp clear_monitor(socket), do: socket |> invalidate_remote() |> assign(status: nil, metrics: [], logs: nil,
     checkpoints: nil, accounting: nil, polling: false, monitor_error: nil)
+
+  # Keep the physical request slot occupied until completion, even when its
+  # result has become stale. Cancelling an HTTP client cannot cancel SSH on
+  # the API server.
+  defp invalidate_remote(socket), do: assign(socket, remote_epoch: socket.assigns.remote_epoch + 1)
+
+  defp start_remote(socket, kind, method, path, body \\ nil) do
+    if socket.assigns.remote_task do
+      socket
+    else
+      epoch = socket.assigns.remote_epoch
+      name = {:remote, make_ref()}
+      socket
+      |> assign(remote_task: %{name: name, epoch: epoch, kind: kind})
+      |> start_async(name, fn -> ApiClient.request(method, path, body) end)
+    end
+  end
+
+  def handle_async({:remote, _} = name, result, socket) do
+    case socket.assigns.remote_task do
+      %{name: ^name, epoch: epoch, kind: kind} ->
+        socket = assign(socket, remote_task: nil)
+        socket = if epoch == socket.assigns.remote_epoch do
+          apply_remote(socket, kind, result)
+        else
+          socket
+        end
+        {:noreply, socket}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  defp apply_remote(socket, :metrics, {:ok, {:ok, %{"points" => points}}}) when is_list(points),
+    do: assign(socket, metrics: points, monitor_error: nil)
+  defp apply_remote(socket, :logs, {:ok, {:ok, %{"text" => text}}}) when is_binary(text),
+    do: assign(socket, logs: text, monitor_error: nil)
+  defp apply_remote(socket, {:inspect, key, kind}, {:ok, {:ok, result}}) when is_map(result),
+    do: assign(socket, [{key, result[kind]}, {:monitor_error, nil}])
+  defp apply_remote(socket, :preview, {:ok, {:ok, %{"manifest" => manifest, "sha256" => sha} = snapshot}})
+      when is_map(manifest) and is_binary(sha),
+    do: assign(socket, scientific_snapshot: snapshot, publication: nil, science_error: nil)
+  defp apply_remote(socket, :ingest, {:ok, {:ok, %{"evidence" => nil}}}),
+    do: assign(socket, science_error: "Sin evidencia en la ventana remota")
+  defp apply_remote(socket, :ingest, {:ok, {:ok, %{"evidence" => _}}}) do
+    id = socket.assigns.selected["id"]
+    start_remote(socket, :evidence, :get, "/experiments/#{id}/runtime-evidence")
+  end
+  defp apply_remote(socket, :evidence, {:ok, {:ok, %{"observations" => rows}}}) when is_list(rows),
+    do: assign(socket, evidence: rows, science_error: nil)
+  defp apply_remote(socket, kind, result) do
+    error = case result do
+      {:ok, {:error, e}} -> e
+      _ -> "Consulta interrumpida o respuesta inesperada"
+    end
+    if kind in [:preview, :ingest, :evidence] do
+      assign(socket, science_error: error)
+    else
+      assign(socket, monitor_error: error, polling: false)
+    end
+  end
 
   def handle_event("refresh", _, socket), do: {:noreply, socket |> refresh() |> refresh_selected() |> load_attempts()}
   def handle_event("attempts", _, socket), do: {:noreply, load_attempts(socket)}
@@ -122,7 +183,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   def handle_event("dismiss", _, socket), do: {:noreply, assign(socket, :confirm, nil)}
   def handle_event("confirm", _, %{assigns: %{selected: %{"id" => id}, confirm: action}} = socket)
       when action in ["submit", "cancel"] do
-    socket = assign(socket, confirm: nil, error: nil, notice: nil)
+    socket = socket |> invalidate_remote() |> assign(confirm: nil, error: nil, notice: nil)
     case ApiClient.request(:post, "/experiments/#{id}/#{action}") do
       {:ok, _} ->
         socket = refresh(socket)
@@ -149,19 +210,12 @@ defmodule TrainingStudioWeb.DashboardLive do
   end
   def handle_event("logs", %{"stream" => stream}, %{assigns: %{selected: %{"id" => id, "job_id" => job}}} = socket)
       when stream in ["out", "err"] and is_binary(job) do
-    case ApiClient.request(:get, "/experiments/#{id}/logs?stream=#{stream}") do
-      {:ok, %{"text" => text}} -> {:noreply, assign(socket, logs: text, monitor_error: nil)}
-      {:error, e} -> {:noreply, assign(socket, monitor_error: e)}
-      _ -> {:noreply, assign(socket, monitor_error: "Respuesta inesperada")}
-    end
+    {:noreply, start_remote(socket, :logs, :get, "/experiments/#{id}/logs?stream=#{stream}")}
   end
   def handle_event("inspect", %{"kind" => kind}, %{assigns: %{selected: %{"id" => id, "job_id" => job}}} = socket)
       when kind in ["checkpoints", "accounting"] and is_binary(job) do
     key = if kind == "checkpoints", do: :checkpoints, else: :accounting
-    case ApiClient.request(:get, "/experiments/#{id}/#{kind}") do
-      {:ok, result} -> {:noreply, assign(socket, key, result[kind])}
-      {:error, e} -> {:noreply, assign(socket, :monitor_error, e)}
-    end
+    {:noreply, start_remote(socket, {:inspect, key, kind}, :get, "/experiments/#{id}/#{kind}")}
   end
   def handle_event("compare_toggle", %{"id" => id}, socket) do
     allowed = Enum.any?(socket.assigns.experiments, &(&1["id"] == id and is_binary(&1["job_id"])))
@@ -186,23 +240,14 @@ defmodule TrainingStudioWeb.DashboardLive do
     end
   end
   def handle_event("science_evidence", _, %{assigns: %{selected: %{"id" => id}}} = socket) do
-    case ApiClient.request(:get, "/experiments/#{id}/runtime-evidence") do
-      {:ok, %{"observations" => rows}} -> {:noreply, assign(socket, evidence: rows, science_error: nil)}
-      {:error, e} -> {:noreply, assign(socket, science_error: e)}
-      _ -> {:noreply, assign(socket, science_error: "Respuesta inesperada")}
-    end
+    {:noreply, start_remote(socket, :evidence, :get, "/experiments/#{id}/runtime-evidence")}
   end
 
   def handle_event("science_ingest", %{"number" => raw}, %{assigns: %{selected: %{"id" => id}}} = socket) do
     case Integer.parse(raw) do
       {number, ""} ->
         if Enum.any?(socket.assigns.attempts, &(&1["number"] == number and is_binary(&1["job_id"]))) do
-          case ApiClient.request(:post, "/experiments/#{id}/attempts/#{number}/runtime-evidence") do
-            {:ok, %{"evidence" => nil}} -> {:noreply, assign(socket, science_error: "Sin evidencia en la ventana remota")}
-            {:ok, %{"evidence" => _}} -> handle_event("science_evidence", %{}, socket)
-            {:error, e} -> {:noreply, assign(socket, science_error: e)}
-            _ -> {:noreply, assign(socket, science_error: "Respuesta inesperada")}
-          end
+          {:noreply, start_remote(socket, :ingest, :post, "/experiments/#{id}/attempts/#{number}/runtime-evidence")}
         else
           {:noreply, socket}
         end
@@ -211,15 +256,15 @@ defmodule TrainingStudioWeb.DashboardLive do
   end
 
   def handle_event("science_preview", _, %{assigns: %{selected: %{"id" => id}}} = socket) do
-    case ApiClient.request(:get, "/experiments/#{id}/registry-export-v2") do
-      {:ok, %{"manifest" => manifest, "sha256" => sha} = snapshot} when is_map(manifest) and is_binary(sha) ->
-        {:noreply, assign(socket, scientific_snapshot: snapshot, publication: nil, science_error: nil)}
-      {:error, e} -> {:noreply, assign(socket, scientific_snapshot: nil, publication: nil, science_error: e)}
-      _ -> {:noreply, assign(socket, scientific_snapshot: nil, publication: nil, science_error: "Respuesta inesperada")}
+    if socket.assigns.remote_task do
+      {:noreply, socket}
+    else
+      {:noreply, socket |> assign(scientific_snapshot: nil, publication: nil, science_error: nil)
+        |> start_remote(:preview, :get, "/experiments/#{id}/registry-export-v2")}
     end
   end
 
-  def handle_event("science_queue", _, %{assigns: %{selected: %{"id" => id}, scientific_snapshot: %{"sha256" => sha}}} = socket) do
+  def handle_event("science_queue", _, %{assigns: %{remote_task: nil, selected: %{"id" => id}, scientific_snapshot: %{"sha256" => sha}}} = socket) do
     case ApiClient.request(:post, "/experiments/#{id}/registry-queue-reviewed", socket.assigns.scientific_snapshot) do
       {:ok, %{"sha256" => ^sha, "publication" => publication}} ->
         {:noreply, assign(socket, publication: publication, science_error: nil)}
@@ -240,11 +285,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   end
 
   defp monitor(%{assigns: %{selected: %{"id" => id, "job_id" => job}}} = socket) when is_binary(job) do
-    case ApiClient.request(:get, "/experiments/#{id}/metrics") do
-      {:ok, %{"points" => points}} -> assign(socket, metrics: points, monitor_error: nil)
-      {:error, e} -> assign(socket, monitor_error: e, polling: false)
-      _ -> assign(socket, monitor_error: "Respuesta inesperada", polling: false)
-    end
+    start_remote(socket, :metrics, :get, "/experiments/#{id}/metrics")
   end
   defp monitor(socket), do: assign(socket, polling: false)
 
@@ -266,6 +307,7 @@ defmodule TrainingStudioWeb.DashboardLive do
     <main>
       <p :if={@error} role="alert" class="error"><%= @error %></p>
       <p :if={@notice} role="status"><%= @notice %></p>
+      <p :if={@remote_task} id="remote-busy" role="status">Consulta en curso; puedes seguir navegando.</p>
       <button phx-click="refresh">Actualizar catálogos y experimentos</button>
       <section><h2>Infraestructura</h2>
         <article :for={c <- @clusters}><strong><%= c["id"] %></strong> · hasta <%= c["max_nodes"] %> nodos · <%= c["max_minutes"] %> min por trabajo</article>
@@ -304,17 +346,17 @@ defmodule TrainingStudioWeb.DashboardLive do
           <h3>Registro científico HPC</h3>
           <p>Observaciones por intento; no constituyen una certificación independiente.</p>
           <p :if={@science_error} role="alert"><%= @science_error %></p>
-          <button phx-click="science_evidence">Consultar evidencias locales</button>
+          <button phx-click="science_evidence" disabled={@remote_task != nil}>Consultar evidencias locales</button>
           <div :for={a <- @attempts}>
-            <button :if={a["job_id"]} phx-click="science_ingest" phx-value-number={a["number"]}>Obtener evidencia intento <%= a["number"] %></button>
+            <button :if={a["job_id"]} phx-click="science_ingest" disabled={@remote_task != nil} phx-value-number={a["number"]}>Obtener evidencia intento <%= a["number"] %></button>
           </div>
           <details :if={@evidence != []}><summary>Evidencias almacenadas</summary><pre><%= Jason.encode!(@evidence, pretty: true) %></pre></details>
-          <button phx-click="science_preview">Preparar manifiesto v2</button>
+          <button phx-click="science_preview" disabled={@remote_task != nil}>Preparar manifiesto v2</button>
           <div :if={@scientific_snapshot}>
             <p>SHA-256: <%= @scientific_snapshot["sha256"] %></p>
             <details><summary>Revisar contenido científico</summary><pre><%= Jason.encode!(@scientific_snapshot["manifest"], pretty: true) %></pre></details>
             <p>Solo se guarda en la cola SQLite el manifiesto revisado. No se publica en GitHub ni se ejecuta computación.</p>
-            <button phx-click="science_queue">Confirmar y guardar en cola local</button>
+            <button phx-click="science_queue" disabled={@remote_task != nil}>Confirmar y guardar en cola local</button>
           </div>
           <p :if={@publication}>Estado de publicación: <%= @publication["state"] %></p>
         </section>
@@ -326,7 +368,7 @@ defmodule TrainingStudioWeb.DashboardLive do
         <pre :if={@status}><%= Jason.encode!(@status, pretty: true) %></pre>
         <div :if={@selected["job_id"]}>
           <h3>Monitor de entrenamiento</h3>
-          <button phx-click="monitor">Actualizar métricas</button>
+          <button phx-click="monitor" disabled={@remote_task != nil}>Actualizar métricas</button>
           <button phx-click="polling"><%= if @polling, do: "Detener actualización", else: "Actualizar cada 15 s" %></button>
           <p :if={@monitor_error} role="alert"><%= @monitor_error %> · los datos previos pueden estar desactualizados.</p>
           <p :if={@metrics == []}>Sin métricas disponibles.</p>
@@ -338,12 +380,12 @@ defmodule TrainingStudioWeb.DashboardLive do
             </svg>
             <p>Ventana reciente · escala automática · no es historial completo.</p>
           </div>
-          <button phx-click="logs" phx-value-stream="out">Último stdout</button>
-          <button phx-click="logs" phx-value-stream="err">Último stderr</button>
+          <button phx-click="logs" disabled={@remote_task != nil} phx-value-stream="out">Último stdout</button>
+          <button phx-click="logs" disabled={@remote_task != nil} phx-value-stream="err">Último stderr</button>
           <pre :if={@logs}><%= @logs %></pre>
           <h3>Checkpoints y recursos</h3>
-          <button phx-click="inspect" phx-value-kind="checkpoints">Consultar checkpoints</button>
-          <button phx-click="inspect" phx-value-kind="accounting">Consultar consumo SLURM</button>
+          <button phx-click="inspect" disabled={@remote_task != nil} phx-value-kind="checkpoints">Consultar checkpoints</button>
+          <button phx-click="inspect" disabled={@remote_task != nil} phx-value-kind="accounting">Consultar consumo SLURM</button>
           <p>La presencia de metadatos no certifica que un checkpoint sea recuperable.</p>
           <div :if={can_recover?(assigns)}>
             <button :for={cp <- @checkpoints || []} :if={cp["metadata_present"]} phx-click="ask_recover" phx-value-step={cp["step"]}>Recuperar paso <%= cp["step"] %></button>

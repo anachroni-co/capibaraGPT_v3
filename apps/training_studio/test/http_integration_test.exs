@@ -30,7 +30,8 @@ defmodule TrainingStudioWeb.HttpIntegrationTest do
     assert view |> element("button[phx-value-action=submit]") |> render_click() =~ "Confirmar"
     assert view |> element("button[phx-click=confirm]") |> render_click() =~ "SUBMITTED"
     assert render_click(view, "status") =~ "RUNNING"
-    assert render_click(view, "monitor") =~ "2.5"
+    render_click(view, "monitor")
+    assert render_async(view, 5000) =~ "2.5"
 
     {:ok, experiments} = TrainingStudio.ApiClient.request(:get, "/experiments")
     assert [%{"id" => id, "job_id" => job}] = experiments
@@ -40,15 +41,19 @@ defmodule TrainingStudioWeb.HttpIntegrationTest do
     assert view |> element("button[phx-value-action=cancel]") |> render_click() =~ "Confirmar"
     render_click(view, "confirm")
     assert render_click(view, "status") =~ "CANCELLED"
-    assert render_click(view, "inspect", %{"kind" => "checkpoints"}) =~ "Recuperar paso 20"
+    render_click(view, "inspect", %{"kind" => "checkpoints"})
+    assert render_async(view, 5000) =~ "Recuperar paso 20"
     assert view |> element("button[phx-click=ask_recover]") |> render_click() =~ "Checkpoint paso 20"
     assert view |> element("button[phx-click=confirm]") |> render_click() =~ "Recuperación enviada"
     assert render_click(view, "status") =~ "RUNNING"
     assert render(view) =~ "Intento 2"
     assert render(view) =~ "1001"
-    assert render_click(view, "science_evidence") =~ "Registro científico HPC"
-    assert render_click(view, "science_ingest", %{"number" => "2"}) =~ "Sin evidencia"
-    assert render_click(view, "science_preview") =~ "SHA-256:"
+    render_click(view, "science_evidence")
+    assert render_async(view, 5000) =~ "Registro científico HPC"
+    render_click(view, "science_ingest", %{"number" => "2"})
+    assert render_async(view, 5000) =~ "Sin evidencia"
+    render_click(view, "science_preview")
+    assert render_async(view, 5000) =~ "SHA-256:"
     assert render_click(view, "science_queue") =~ "Estado de publicación: PENDING"
     assert render_click(view, "science_queue") =~ "Estado de publicación: PENDING"
     refute render(view) =~ token
