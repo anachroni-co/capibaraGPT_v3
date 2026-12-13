@@ -50,6 +50,9 @@ MUTANTS = [
     ("snapshot-job-binding", "services/training/registry_versions.py",
      "if jobs.get(o.attempt)!=o.job_id:", "if False:",
      "tests/unit/test_hpc_registry_v2.py"),
+    ("tpu-budget-limit", "training/hpc/providers/google_tpu.py",
+     "if units > self.profile.max_chip_minutes:", "if False:",
+     "tests/unit/test_hpc_google_tpu.py"),
 ]
 
 
