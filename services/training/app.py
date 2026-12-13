@@ -23,6 +23,8 @@ from .connectivity import Connectivity, GuardedTransport
 
 
 def app_factory():
+    if os.environ.get('CAPIBARA_CODESPACES_CLIENT')=='1' or os.environ.get('CODESPACES')=='true':
+        raise RuntimeError('Production controller disabled in Codespaces')
     cfg = json.loads(Path(os.environ["CAPIBARA_TRAINING_PROFILE"]).read_text())
     profile = ClusterConfig(**cfg["cluster"])
     if profile.total_gpu_minutes is None:

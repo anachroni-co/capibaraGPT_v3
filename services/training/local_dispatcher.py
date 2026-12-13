@@ -36,6 +36,8 @@ def dispatch(queues,path):
 
 
 def main():
+    if os.environ.get('CAPIBARA_CODESPACES_CLIENT')=='1' or os.environ.get('CODESPACES')=='true':
+        raise RuntimeError('Operational dispatcher disabled in Codespaces')
     cfg=json.loads(Path(os.environ["CAPIBARA_TRAINING_PROFILE"]).read_text())
     _,_,ledger,catalog=configured_database(cfg)
     queues={}
