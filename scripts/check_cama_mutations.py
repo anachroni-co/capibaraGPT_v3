@@ -41,6 +41,16 @@ ATTENTION_MUTATIONS=[
     ("jnp.exp(scores-safe[...,None]),0.","jnp.exp(scores-safe[...,None]),1."),
     ("jnp.where(z>0,z,1.)","jnp.ones_like(z)"),
 ]
+RUNTIME_MUTATIONS=[
+    ("if keep>start and not allow_eviction:","if False:"),
+    ("if requant and not allow_requantization:","if False:"),
+    ("self.requantizations>=max_requantizations","self.requantizations>max_requantizations"),
+    ("fixed+kv+old+reserve_bytes>peak_budget_bytes","fixed+kv+reserve_bytes>peak_budget_bytes"),
+    ("self.position+=1","self.position+=2"),
+    ("self.requantizations+=int(requant)","self.requantizations+=0"),
+    ("new.append(state)","new.append(layer.init_state(self.batch))"),
+    ("src=positions%self.capacity if self.sliding else positions","src=(positions+1)%self.capacity if self.sliding else positions"),
+]
 def check(module,test,mutations,dependencies=()):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
@@ -71,7 +81,12 @@ def main():
     b=check("cache_quantization.py","test_cache_codec_contract.py",CODEC_MUTATIONS)
     c=check("selective_scan.py","test_scan_contract.py",SCAN_MUTATIONS)
     d=check("quantized_attention.py","test_block_attention_numpy.py",ATTENTION_MUTATIONS,("cache_quantization.py",))
-    return a or b or c or d
+    e=check("quantized_runtime.py","test_quantized_runtime.py",RUNTIME_MUTATIONS,(
+        "quantized_checkpoint.py","quantized_dense.py","quantized_mamba.py",
+        "quantized_transformer.py","weight_quantization.py","quantized_matmul.py",
+        "cpu_scan.py","cache_quantization.py","quantized_attention.py",
+        "cama_policy.py","cama_validation.py","quantization_sensitivity.py"))
+    return a or b or c or d or e
 
 if __name__=="__main__":
     sys.exit(main())
