@@ -84,18 +84,28 @@ MAMBA_MUTATIONS=[
     ("y+conv*self.skip","y"),
     ("self.projections[3])+x","self.projections[3])-x"),
 ]
-def check(module,test,mutations,dependencies=()):
+TRAINER_MUTATIONS=[
+    ("mask.sum(), 1.0","mask.size, 1.0"),
+    ("label_lp, 0).sum()","label_lp, label_lp).sum()"),
+    ("token_ids_ext[:, 1: T + 1]","token_ids_ext[:, :T]"),
+    ("(i + 1) * leap_k","i * leap_k"),
+    ("ntp_loss + lmtp_weight * lmtp_loss","ntp_loss + lmtp_loss"),
+    ('"freeze": optax.set_to_zero()','"freeze": _make_optimizer(cfg, cfg.warmup_steps)'),
+    ('return "heads" in','return "backbone" in'),
+]
+def check(module,test,mutations,dependencies=(),package="models"):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         (root/"models").mkdir()
         (root/"tests").mkdir()
         for dep in dependencies:
             shutil.copy(ROOT/"models"/dep,root/"models"/dep)
-        source=root/"models"/module
-        original=(ROOT/"models"/module).read_text()
+        (root/package).mkdir(exist_ok=True)
+        source=root/package/module
+        original=(ROOT/package/module).read_text()
         shutil.copy(ROOT/"tests/unit"/test,root/"tests"/test)
         def run():
-            shutil.rmtree(root/"models/__pycache__",ignore_errors=True)
+            shutil.rmtree(root/package/"__pycache__",ignore_errors=True)
             return subprocess.run([sys.executable,"-m","pytest","-q","tests"],cwd=root,timeout=60).returncode
         source.write_text(original)
         if run()!=0: raise SystemExit("Baseline failed")
@@ -124,7 +134,8 @@ def main():
     g=check("quantized_matmul.py","test_quantized_matmul.py",MATMUL_MUTATIONS,("weight_quantization.py",))
     h=check("quantized_mamba.py","test_quantized_mamba.py",MAMBA_MUTATIONS,(
         "quantized_dense.py","quantized_matmul.py","weight_quantization.py","cpu_scan.py"))
-    return a or b or c or d or e or f or g or h
+    i=check("lmtp_flax_trainer.py","test_lmtp_trainer_contract.py",TRAINER_MUTATIONS,package="training")
+    return a or b or c or d or e or f or g or h or i
 
 if __name__=="__main__":
     sys.exit(main())
