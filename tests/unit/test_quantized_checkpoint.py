@@ -20,3 +20,35 @@ def test_roundtrip(tmp_path,bits):
         f.write(b"corruption")
     with pytest.raises(ValueError,match="integrity"):
         load_checkpoint(root)
+
+
+def test_packed_loading_and_precision_policy(tmp_path):
+    import numpy as np
+    from models.weight_quantization import PackedWeight, dequantize_weight
+    from models.quantized_matmul import quantized_matmul
+    from models.quantization_sensitivity import choose_precision
+    from models.quantized_checkpoint import save_checkpoint, load_checkpoint
+    w = np.random.default_rng(42).normal(size=(64,64)).astype(np.float32)
+    params = {"mamba_0":{"Dense_0":{"kernel":w},"A_log":w}}
+    root = tmp_path / "packed"
+    def policy(path, x):
+        return choose_precision(path,x,max_relative_rmse=.2,min_cosine=.98)[0]
+    save_checkpoint(root,params,model_config={},source_revision="test",precision_policy=policy)
+    packed,_ = load_checkpoint(root,packed=True)
+    dense,_ = load_checkpoint(root)
+    p = packed["mamba_0"]["Dense_0"]["kernel"]
+    assert isinstance(p,PackedWeight)
+    assert p.bits == 4
+    np.testing.assert_array_equal(dequantize_weight(p),dense["mamba_0"]["Dense_0"]["kernel"])
+    np.testing.assert_array_equal(packed["mamba_0"]["A_log"],w)
+    x = np.ones((1,64),np.float32)
+    np.testing.assert_allclose(quantized_matmul(x,p),x@dequantize_weight(p),atol=2e-5,rtol=2e-5)
+
+
+def test_precision_policy_cannot_downgrade_embedding(tmp_path):
+    import numpy as np
+    import pytest
+    from models.quantized_checkpoint import save_checkpoint
+    with pytest.raises(ValueError,match="minimum precision"):
+        save_checkpoint(tmp_path/"bad",{"embed":{"embedding":np.ones((64,64),np.float32)}},
+                        model_config={},source_revision="test",precision_policy=lambda p,x:4)
