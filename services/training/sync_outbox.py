@@ -70,3 +70,19 @@ class SyncOutbox:
         """Keep receipt, release redundant payload after explicit retention decision."""
         with closing(sqlite3.connect(self.path)) as db, db:
             return db.execute("UPDATE sync_outbox SET payload='' WHERE sha256=? AND state='PUBLISHED'", (digest,)).rowcount == 1
+
+    def list(self,limit=50,offset=0):
+        with closing(sqlite3.connect(self.path)) as db:
+            rows=db.execute("SELECT sha256,experiment_id,state,remote_commit,created_at FROM sync_outbox ORDER BY rowid DESC LIMIT ? OFFSET ?",(limit,offset)).fetchall()
+        return [dict(zip(("sha256","experiment_id","state","remote_commit","created_at"),row)) for row in rows]
+
+    def claim_digest(self,digest):
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM sync_outbox WHERE state='PUBLISHING' LIMIT 1").fetchone():
+                raise ValueError("Unresolved publication requires reconciliation")
+            row=db.execute("SELECT experiment_id,payload FROM sync_outbox WHERE sha256=? AND state='PENDING'",(digest,)).fetchone()
+            if not row:
+                raise ValueError("Pending reviewed snapshot required")
+            db.execute("UPDATE sync_outbox SET state='PUBLISHING' WHERE sha256=?",(digest,))
+        return {"sha256":digest,"experiment_id":row[0],"manifest":json.loads(row[1])}

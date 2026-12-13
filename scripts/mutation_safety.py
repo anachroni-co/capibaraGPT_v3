@@ -84,7 +84,7 @@ MUTANTS = [
      "self._verify_remote(digest,row,entries)", "pass",
      "tests/unit/test_hpc_dataset_cleanup.py"),
     ("cpu-uncertain-block", "services/training/cpu_queue.py",
-     "WHERE state IN ('RUNNING','UNCERTAIN')", "WHERE state='RUNNING'",
+     "SELECT 1 FROM cpu_tasks WHERE state IN ('RUNNING','UNCERTAIN')", "SELECT 1 FROM cpu_tasks WHERE state='RUNNING'",
      "tests/unit/test_hpc_cpu_queue.py"),
     ("offline-transport-guard", "services/training/connectivity.py",
      "if not self.enabled():", "if False:",

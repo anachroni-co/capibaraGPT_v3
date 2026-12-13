@@ -21,7 +21,7 @@ from .research_dashboard import research_series, comparability
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None, cpu_queue=None, connectivity=None):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None, cpu_queue=None, connectivity=None, publication_service=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -461,6 +461,22 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         if runtime_evidence is None:
             raise HTTPException(409, "Runtime evidence disabled")
         return {"observations":runtime_evidence.list(ident)}
+
+    @app.get("/registry/publications")
+    def publications(limit: int=Query(50,ge=1,le=100),offset: int=Query(0,ge=0)):
+        return {"enabled":publication_service is not None,"items":sync_outbox.list(limit,offset) if sync_outbox else []}
+
+    @app.post("/registry/publications/{digest}/{action}")
+    def publish_snapshot(digest: str,action: str,request: dict):
+        require_online()
+        if publication_service is None or action not in ("publish","reconcile"):
+            raise HTTPException(409,"Registry publication unavailable")
+        if request!={"confirmed":True} or request.get("confirmed") is not True:
+            raise HTTPException(422,"Explicit confirmation required")
+        try:
+            return publication_service.execute(digest,confirmed=True,recovery=action=="reconcile")
+        except Exception:
+            raise HTTPException(409,"Publication not confirmed; inspect local state before another action") from None
 
     @app.get("/experiments/{ident}/registry-export")
     def registry_export(ident: str):

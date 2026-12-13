@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
     {:ok, if(connected?(socket), do: socket |> refresh() |> load_connectivity(), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -108,6 +108,8 @@ defmodule TrainingStudioWeb.DashboardLive do
     end
   end
 
+  defp apply_remote(socket, :registry_publish, {:ok, {:ok, %{"state" => "PUBLISHED"}}}), do: assign(socket, notice: "Publicación verificada; actualiza la cola", registry_error: nil)
+  defp apply_remote(socket, :registry_publish, _), do: assign(socket, registry_error: "Publicación no confirmada; actualiza la cola antes de repetir")
   defp apply_remote(socket, :reconcile_accounting, {:ok, {:ok, result}}) when is_map(result),
     do: assign(socket, accounting: result, monitor_error: nil)
   defp apply_remote(socket, :hpc_preflight, {:ok, {:ok, result}}) when is_map(result),
@@ -213,6 +215,25 @@ defmodule TrainingStudioWeb.DashboardLive do
     end
   end
   def handle_event("worker_confirm", _, socket), do: {:noreply,socket}
+  def handle_event("registry_list", _, socket) do
+    case ApiClient.request(:get, "/registry/publications") do
+      {:ok, %{"items" => items,"enabled" => enabled}} -> {:noreply, assign(socket, registry_items: items, registry_enabled: enabled, registry_error: nil)}
+      _ -> {:noreply, assign(socket, registry_error: "Cola científica no disponible")}
+    end
+  end
+  def handle_event("registry_ask", %{"digest" => digest,"action" => action}, socket) when action in ["publish","reconcile"] do
+    if Enum.any?(socket.assigns.registry_items, &(&1["sha256"] == digest and &1["state"] == (if action == "publish", do: "PENDING", else: "PUBLISHING"))) do
+      {:noreply, assign(socket, registry_confirm: {digest,action})}
+    else
+      {:noreply,socket}
+    end
+  end
+  def handle_event("registry_dismiss", _, socket), do: {:noreply, assign(socket, registry_confirm: nil)}
+  def handle_event("registry_confirm", _, %{assigns: %{registry_confirm: {digest,action}}} = socket) do
+    socket=assign(socket, registry_confirm: nil, registry_items: [])
+    {:noreply, start_remote(socket,:registry_publish,:post,"/registry/publications/#{digest}/#{action}",%{confirmed: true})}
+  end
+  def handle_event("registry_confirm", _, socket), do: {:noreply,socket}
   def handle_event("worker_status", _, socket) do
     case ApiClient.request(:get, "/workers/status") do
       {:ok, result} -> {:noreply, assign(socket, worker_status: result, worker_error: nil)}
@@ -550,6 +571,20 @@ defmodule TrainingStudioWeb.DashboardLive do
           <p>El modo offline no cancela trabajos SLURM ni operaciones SSH ya iniciadas.</p>
         </div>
         <p :if={@connectivity && @connectivity["scope"] != "local_controller"}>Política no gestionada en este despliegue.</p>
+      </section>
+      <section id="registry-publications"><h2>Publicación científica privada</h2>
+        <button phx-click="registry_list">Consultar cola GitHub</button>
+        <p :if={@registry_error} role="alert"><%= @registry_error %></p>
+        <article :for={item <- @registry_items}>
+          <p><%= item["sha256"] %> · <%= item["state"] %></p>
+          <p :if={item["remote_commit"]}>Commit verificado: <%= item["remote_commit"] %></p>
+          <button :if={@registry_enabled && @connectivity && @connectivity["remote_enabled"] && item["state"] in ["PENDING","PUBLISHING"]} disabled={@remote_task != nil} phx-click="registry_ask" phx-value-digest={item["sha256"]} phx-value-action={if item["state"] == "PENDING", do: "publish", else: "reconcile"}><%= if item["state"] == "PENDING", do: "Publicar", else: "Verificar recibo remoto" %></button>
+        </article>
+        <div :if={@registry_confirm}>
+          <p>Confirmar operación sobre <%= elem(@registry_confirm,0) %> en el registro privado designado.</p>
+          <button phx-click="registry_confirm" disabled={@remote_task != nil}>Confirmar</button>
+          <button phx-click="registry_dismiss">Cancelar</button>
+        </div>
       </section>
       <section id="worker-status"><h2>Estado operativo local</h2>
         <button phx-click="worker_status">Actualizar estado de colas</button>

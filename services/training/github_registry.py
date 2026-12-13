@@ -8,16 +8,19 @@ from .registry_versions import validate_manifest, manifest_data
 
 
 class GitHubRegistry:
-    def __init__(self, token, client=None):
+    def __init__(self, token, client=None, policy=None):
         if not isinstance(token,str) or not token.strip():
             raise ValueError("Registry credential required")
         self.base = "https://api.github.com/repos/anachroni-co/capibara-training-registry"
-        self.client = client or httpx.Client(timeout=20, follow_redirects=False)
+        self.client = client or httpx.Client(timeout=20, follow_redirects=False, trust_env=False)
+        self.policy=policy
         self.headers = {"Authorization":"Bearer "+token,
                         "Accept":"application/vnd.github+json",
                         "X-GitHub-Api-Version":"2022-11-28"}
 
     def _request(self, method, suffix="", **kwargs):
+        if self.policy is not None:
+            self.policy.require()
         return self.client.request(method,self.base+suffix,headers=self.headers,**kwargs)
 
     def verify_destination(self):

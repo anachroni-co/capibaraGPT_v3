@@ -10,6 +10,7 @@ from .api import create_app
 from .atomic_journal import AtomicJournal
 from .runtime_evidence import RuntimeEvidenceStore
 from .sync_outbox import SyncOutbox
+from .publication_service import PublicationService
 from .budget_view import BudgetView
 from .accounting_journal import AccountingJournal
 from .hpc_profile_view import HPCProfileView
@@ -34,11 +35,13 @@ def app_factory():
     if cfg.get('managed_dataset_root'):
         lifecycle = DatasetLifecycle(catalog, DatasetTransfer(catalog,transport,cfg['managed_dataset_root']))
         managed = ManagedDatasets(catalog,cfg['managed_dataset_root'])
+    outbox=SyncOutbox(store.path)
+    publication=PublicationService(outbox,connectivity) if cfg.get('github_registry_enabled') is True else None
     return create_app(token=os.environ["CAPIBARA_TRAINING_TOKEN"],
         store=store, profile=profile,
         datasets=cfg.get("datasets",{}), managed_datasets=managed, dataset_lifecycle=lifecycle, dataset_queue=DatasetQueue(lifecycle) if lifecycle else None,
         connectivity=connectivity, cpu_queue=configured_cpu_queue(cfg,ledger,catalog), atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
-        sync_outbox=SyncOutbox(store.path), budget_view=BudgetView(registry,profile), accounting_journal=AccountingJournal(store.path),
+        sync_outbox=outbox, publication_service=publication, budget_view=BudgetView(registry,profile), accounting_journal=AccountingJournal(store.path),
         profile_view=HPCProfileView(profile,transport,cfg.get("datasets",{})),
         provider_factory=lambda resolve: MareNostrumProvider(profile, transport, registry, resolve,
             atomic_journal=AtomicJournal(store, registry)))
