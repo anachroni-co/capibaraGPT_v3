@@ -66,3 +66,16 @@ Forced OS termination and externally launched workers are not protected.
 The feature remains experimental until desktop CI and native runtime tests
 pass. Worker status/error presentation and cross-process SSH limits remain
 pending. A BLOCKED dispatcher performs no work, although polling continues.
+
+
+## Native input selection
+Supervised mode adds a Datasets menu with TXT multi-select and SentencePiece
+model selection. Native Rust invokes a fixed local Python registration module
+with paths via stdin, without browser IPC or arbitrary shell commands.
+SQLite stores content-addressed approvals and original locators, not copies.
+Refresh CPU options in Phoenix after importing. Changed bytes invalidate the
+approval on resolution; reselect to approve the new digest. Model semantics
+are checked during tokenization. This is a trusted local development feature:
+same-user filesystem races remain possible, registrations are not yet
+supervised for shutdown, duplicate digest registrations retain the first
+locator, and macOS/Windows dialogs need platform validation.

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod supervisor;
+mod native_inputs;
 use std::sync::Mutex;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -19,7 +20,13 @@ fn main() {
     let services = if supervised { Some(supervisor::Services::start().expect("Local services failed to start")) } else { None };
     tauri::Builder::default()
         .manage(Mutex::new(services))
-        .setup(|app| {
+        .setup(move |app| {
+            if supervised {
+                let documents=tauri::menu::MenuItem::with_id(app,"import_documents","Importar documentos TXT",true,None::<&str>)?;
+                let model=tauri::menu::MenuItem::with_id(app,"import_model","Importar SentencePiece",true,None::<&str>)?;
+                let submenu=tauri::menu::Submenu::with_items(app,"Datasets",true,&[&documents,&model])?;
+                app.set_menu(tauri::menu::Menu::with_items(app,&[&submenu])?)?;
+            }
             let url = STUDIO_URL.parse()?;
             WebviewWindowBuilder::new(app, "studio", WebviewUrl::External(url))
                 .title("Capibara Training Studio")
@@ -41,6 +48,23 @@ fn main() {
                 };
             });
             Ok(())
+        })
+        .on_menu_event(|app,event| {
+            let kind=match event.id().as_ref() {
+                "import_documents"=>"document",
+                "import_model"=>"model",
+                _=>return,
+            };
+            // Native menu is the authorization boundary, not the remote WebView.
+            let state=app.state::<Mutex<Option<supervisor::Services>>>();
+            if !matches!(state.lock().as_deref(),Ok(Some(_))) { return; }
+            std::thread::spawn(move || {
+                let message=match native_inputs::select(kind) {
+                    Ok(())=>"Selección finalizada. Actualiza entradas autorizadas en Phoenix.".to_string(),
+                    Err(e)=>e,
+                };
+                rfd::MessageDialog::new().set_title("Training Studio").set_description(&message).show();
+            });
         })
         .on_window_event(|window,event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

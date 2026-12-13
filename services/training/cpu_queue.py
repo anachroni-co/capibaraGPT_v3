@@ -8,6 +8,7 @@ from pathlib import Path
 from .cpu_pipeline import inspect_inputs,prepare_text
 from .cpu_shards import prepare_shards
 from .worker_lock import worker_lock
+from .native_inputs import NativeInputs
 
 
 class CPUQueue:
@@ -23,6 +24,7 @@ class CPUQueue:
         self.corpus_root=Path(corpus_root).resolve()
         self.shard_root=Path(shard_root).resolve()
         self.revision=revision
+        self.native=NativeInputs(self.path)
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("""CREATE TABLE IF NOT EXISTS cpu_tasks (
                 id INTEGER PRIMARY KEY, request_key TEXT UNIQUE NOT NULL,
@@ -30,10 +32,12 @@ class CPUQueue:
                 corpus_sha256 TEXT,dataset_sha256 TEXT)""")
 
     def options(self):
-        return {"documents":sorted(self.documents),"models":sorted(self.models),
+        return {"documents":sorted(set(self.documents)|set(self.native.ids("document"))),"models":sorted(set(self.models)|set(self.native.ids("model"))),
                 "normalization":"NFC-LF-strip","deduplication":"exact","max_documents":256}
 
     def _file(self,mapping,ident):
+        if ident.startswith("native-"):
+            return self.native.resolve("document" if mapping is self.documents else "model",ident)
         if ident not in mapping:
             raise ValueError("Unknown approved input")
         p=Path(mapping[ident])
