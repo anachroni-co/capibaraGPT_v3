@@ -80,6 +80,9 @@ MUTANTS = [
     ("worker-receipt-required", "services/training/dataset_queue.py",
      "if not valid:", "if False:",
      "tests/unit/test_hpc_dataset_queue.py"),
+    ("cleanup-remote-verification", "services/training/dataset_cleanup.py",
+     "self._verify_remote(digest,row,entries)", "pass",
+     "tests/unit/test_hpc_dataset_cleanup.py"),
 ]
 
 
