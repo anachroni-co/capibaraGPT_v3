@@ -11,6 +11,7 @@ from .atomic_journal import AtomicJournal
 from .runtime_evidence import RuntimeEvidenceStore
 from .sync_outbox import SyncOutbox
 from .budget_view import BudgetView
+from .accounting_journal import AccountingJournal
 
 
 def app_factory():
@@ -24,6 +25,6 @@ def app_factory():
         store=store, profile=profile,
         datasets=cfg["datasets"],
         atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
-        sync_outbox=SyncOutbox(store.path), budget_view=BudgetView(registry,profile),
+        sync_outbox=SyncOutbox(store.path), budget_view=BudgetView(registry,profile), accounting_journal=AccountingJournal(store.path),
         provider_factory=lambda resolve: MareNostrumProvider(profile, transport, registry, resolve,
             atomic_journal=AtomicJournal(store, registry)))

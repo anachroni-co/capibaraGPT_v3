@@ -18,7 +18,7 @@ from .registry_export_v2 import export_v2, collect_attempt
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -175,6 +175,31 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
             return {"accounting": provider.accounting(job)}
         except Exception:
             raise HTTPException(503, "Scheduler accounting unavailable") from None
+
+    @app.post("/experiments/{ident}/attempts/{number}/reconcile-accounting")
+    def reconcile_accounting(ident: str, number: int):
+        get(ident)
+        if accounting_journal is None:
+            raise HTTPException(409,"Accounting reconciliation disabled")
+        selected=next((a for a in store.attempts(ident) if a["number"]==number),None)
+        if not selected or not selected["job_id"]:
+            raise HTTPException(409,"No confirmed attempt")
+        job=JobRef(provider.name,selected["job_id"])
+        try:
+            observed=provider.status(job)
+            result=accounting_journal.record(ident,number,job,observed,provider.accounting(job))
+        except ValueError:
+            raise HTTPException(409,"Accounting evidence incomplete or conflicting") from None
+        except Exception:
+            raise HTTPException(503,"Scheduler accounting unavailable") from None
+        return result
+
+    @app.get("/experiments/{ident}/reconciled-accounting")
+    def reconciled_accounting(ident: str):
+        get(ident)
+        if accounting_journal is None:
+            raise HTTPException(409,"Accounting reconciliation disabled")
+        return {"observations":accounting_journal.list(ident)}
 
     @app.get("/comparison")
     def compare(ids: list[str] = Query(..., min_length=2, max_length=4)):

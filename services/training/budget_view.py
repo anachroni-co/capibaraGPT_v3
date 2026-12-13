@@ -21,7 +21,7 @@ class BudgetView:
                 SELECT r.experiment_id,r.attempt,r.gpu_minutes,s.job_id
                 FROM recovery_reservations r LEFT JOIN recovery_receipts s
                 ON s.experiment_id=r.experiment_id AND s.attempt=r.attempt
-                ORDER BY experiment_id,attempt LIMIT ? OFFSET ?""",(limit,offset)).fetchall()
+                ORDER BY 1,2 LIMIT ? OFFSET ?""",(limit,offset)).fetchall()
             count=db.execute("SELECT (SELECT COUNT(*) FROM reservations)+(SELECT COUNT(*) FROM recovery_reservations)").fetchone()[0]
             pending=db.execute("""SELECT COALESCE(SUM(r.gpu_minutes),0) FROM reservations r
                 LEFT JOIN submissions s ON r.experiment_id=s.experiment_id WHERE s.job_id IS NULL""").fetchone()[0]

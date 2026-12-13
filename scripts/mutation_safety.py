@@ -56,6 +56,9 @@ MUTANTS = [
     ("budget-estimate-limit", "services/training/budget_view.py",
      "requested<=remaining", "True",
      "tests/unit/test_hpc_budget_view.py"),
+    ("nonterminal-accounting", "services/training/accounting_journal.py",
+     "observed.state not in TERMINAL or ", "",
+     "tests/unit/test_hpc_accounting_journal.py"),
 ]
 
 

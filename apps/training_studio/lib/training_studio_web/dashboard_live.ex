@@ -91,6 +91,8 @@ defmodule TrainingStudioWeb.DashboardLive do
     end
   end
 
+  defp apply_remote(socket, :reconcile_accounting, {:ok, {:ok, result}}) when is_map(result),
+    do: assign(socket, accounting: result, monitor_error: nil)
   defp apply_remote(socket, :metrics, {:ok, {:ok, %{"points" => points}}}) when is_list(points),
     do: assign(socket, metrics: points, monitor_error: nil)
   defp apply_remote(socket, :logs, {:ok, {:ok, %{"text" => text}}}) when is_binary(text),
@@ -120,6 +122,17 @@ defmodule TrainingStudioWeb.DashboardLive do
     end
   end
 
+  def handle_event("reconcile_accounting", %{"number" => raw}, %{assigns: %{selected: %{"id" => id}}} = socket) do
+    case Integer.parse(raw) do
+      {number, ""} ->
+        if Enum.any?(socket.assigns.attempts, &(&1["number"] == number and is_binary(&1["job_id"]))) do
+          {:noreply, start_remote(socket, :reconcile_accounting, :post, "/experiments/#{id}/attempts/#{number}/reconcile-accounting")}
+        else
+          {:noreply, socket}
+        end
+      _ -> {:noreply, socket}
+    end
+  end
   def handle_event("budget", _, socket) do
     case ApiClient.request(:get, "/budget") do
       {:ok, result} -> {:noreply, assign(socket, budget: result, budget_error: nil)}
@@ -431,6 +444,8 @@ defmodule TrainingStudioWeb.DashboardLive do
           <button phx-click="logs" disabled={@remote_task != nil} phx-value-stream="err">Último stderr</button>
           <pre :if={@logs}><%= @logs %></pre>
           <h3>Checkpoints y recursos</h3>
+          <button :for={a <- @attempts} :if={a["job_id"] && a["state"] in ["COMPLETED","FAILED","CANCELLED","TIMEOUT","PREEMPTED"]} phx-click="reconcile_accounting" phx-value-number={a["number"]} disabled={@remote_task != nil}>Conciliar contabilidad intento <%= a["number"] %></button>
+          <p>La conciliación no libera reservas automáticamente.</p>
           <button phx-click="inspect" disabled={@remote_task != nil} phx-value-kind="checkpoints">Consultar checkpoints</button>
           <button phx-click="inspect" disabled={@remote_task != nil} phx-value-kind="accounting">Consultar consumo SLURM</button>
           <p>La presencia de metadatos no certifica que un checkpoint sea recuperable.</p>
