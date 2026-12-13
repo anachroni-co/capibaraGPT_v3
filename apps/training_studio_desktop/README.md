@@ -79,3 +79,29 @@ are checked during tokenization. This is a trusted local development feature:
 same-user filesystem races remain possible, registrations are not yet
 supervised for shutdown, duplicate digest registrations retain the first
 locator, and macOS/Windows dialogs need platform validation.
+
+
+## Release scope — Linux first
+The first desktop release targets Linux only. macOS and Windows installers,
+native platform credential integration, packaging and end-to-end platform
+validation are deferred to future releases. No macOS or Windows release jobs
+will be introduced for this milestone.
+
+## Linux credential management
+Supervised mode now requires CAPIBARA_DESKTOP_CREDENTIALS=secret-service
+or =environment. API bearer token and Phoenix session signing key are
+freshly generated using OS randomness on every launch; the signing key
+rotation invalidates previous browser sessions. Only the operator password
+persists. For Linux install libsecret-tools and provision a password of
+32–256 printable ASCII non-space characters explicitly using the system
+keyring tool (enter it through its hidden prompt, never in argv):
+    secret-tool store --label="Capibara Training Studio operator" application io.anachroni.trainingstudio credential operator-v1
+Use CAPIBARA_DESKTOP_CREDENTIALS=secret-service after provisioning.
+Missing/locked keyring fails closed; no automatic overwrite or fallback.
+Environment mode explicitly accepts STUDIO_PASSWORD for development.
+The supervisor passes generated service credentials only to necessary child
+environments; no SQLite, URLs, source files, command arguments or logs.
+This does not defend against a malicious same-user process. SSH stays with
+system OpenSSH/agent. GitHub Registry token provisioning and publication
+worker integration are not implemented here. Linux keyring runtime testing
+requires a real desktop session; unit CI does not access a user keyring.

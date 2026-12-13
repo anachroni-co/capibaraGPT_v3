@@ -36,11 +36,7 @@ impl Services {
         let python = trusted_path("CAPIBARA_DESKTOP_PYTHON", false)?;
         let mix = trusted_path("CAPIBARA_DESKTOP_MIX", false)?;
         let profile = trusted_path("CAPIBARA_TRAINING_PROFILE", false)?;
-        for (name, minimum) in [("CAPIBARA_TRAINING_TOKEN",32), ("STUDIO_PASSWORD",32), ("SECRET_KEY_BASE",64)] {
-            if env::var(name).map(|v| v.len() < minimum).unwrap_or(true) {
-                return Err(invalid("Local service credentials are missing or too short"));
-            }
-        }
+        let credentials=crate::credentials::Credentials::load()?;
         // Use the canonical trusted deployment profile's directory for the lock.
         let lock_path = profile.parent().ok_or_else(|| invalid("Invalid profile directory"))?.join(".training-studio-desktop.lock");
         let mut options = std::fs::OpenOptions::new();
@@ -57,16 +53,18 @@ impl Services {
         let nonce: String = random.iter().map(|b| format!("{b:02x}")).collect();
         let client = reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(2)).build().map_err(|_| invalid("Cannot initialize local HTTP client"))?;
-        let password = env::var("STUDIO_PASSWORD").map_err(|_| invalid("Missing operator credential"))?;
+        let password=credentials.operator_password;
         let mut services = Self { children: Vec::new(), _instance: Some(lock), worker: None,
             worker_config: if env::var("CAPIBARA_DESKTOP_WORKERS").as_deref()==Ok("1") { Some((python.clone(),repo.clone(),profile.clone())) } else { None },
             worker_paused: false, next_poll: Instant::now() };
         require_free(8890)?;
         require_free(4001)?;
-        let token = env::var("CAPIBARA_TRAINING_TOKEN").map_err(|_| invalid("Missing API credential"))?;
+        let token=credentials.api_token;
         let mut api = Command::new(python);
         api.current_dir(&repo).args(["-m","uvicorn","services.training.app:app_factory","--factory","--host","127.0.0.1","--port","8890","--workers","1"])
             .env("CAPIBARA_TRAINING_PROFILE",profile)
+            .env("CAPIBARA_TRAINING_TOKEN",&token)
+            .env_remove("TRAINING_API_TOKEN")
             .env("CAPIBARA_DESKTOP_NONCE",&nonce)
             .env_remove("STUDIO_PASSWORD").env_remove("SECRET_KEY_BASE");
         services.spawn(api)?;
@@ -75,6 +73,8 @@ impl Services {
         phoenix.current_dir(repo.join("apps/training_studio")).args(["phx.server"])
             .env("MIX_ENV","dev").env("PHX_SERVER","true")
             .env("TRAINING_API_TOKEN",token)
+            .env("STUDIO_PASSWORD",&password)
+            .env("SECRET_KEY_BASE",credentials.session_key)
             .env("CAPIBARA_DESKTOP_NONCE",&nonce)
             .env("TRAINING_API_URL","http://127.0.0.1:8890")
             .env_remove("CAPIBARA_TRAINING_TOKEN");
