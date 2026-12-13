@@ -1,0 +1,113 @@
+"""Single-session CPU reference runtime; configuration uses canonical backbone fields."""
+import numpy as np
+from models.quantized_checkpoint import load_checkpoint
+from models.quantized_dense import dense
+from models.quantized_mamba import QuantizedMamba
+from models.quantized_transformer import QuantizedTransformer
+from models.weight_quantization import PackedWeight,dequantize_weight,storage_bytes
+
+def embedding_rows(w,ids):
+    if isinstance(w,PackedWeight):
+        return dequantize_weight(PackedWeight(w.codes[ids],w.scales[ids],(len(ids),w.shape[1]),w.bits,w.group_size))
+    return w[ids]
+
+def tied_logits(x,w,block=128):
+    if not isinstance(w,PackedWeight):
+        return x@w.T
+    out=np.empty((x.shape[0],w.shape[0]),np.float32)
+    for i in range(0,w.shape[0],block):
+        j=min(i+block,w.shape[0])
+        out[:,i:j]=x@embedding_rows(w,np.arange(i,j)).T
+    return out
+
+class QuantizedHybridRuntime:
+    def __init__(self,params,config,*,batch=1,capacity=None,sliding=False):
+        self.params=params
+        self.config=dict(config)
+        c=self.config
+        h,v,L=c["hidden_size"],c["vocab_size"],c["num_layers"]
+        self.batch,self.vocab,self.h=batch,v,h
+        self.limit=c["max_seq_len"]
+        self.capacity=self.limit if capacity is None else capacity
+        self.sliding=sliding
+        self.eps=c.get("rms_norm_eps",1e-5)
+        if min(batch,h,v,L,self.capacity)<=0 or self.capacity>self.limit or not np.isfinite(self.eps) or self.eps<=0:
+            raise ValueError("Invalid runtime configuration")
+        self.embedding=params["embed"]["embedding"]
+        self.norm=np.asarray(params["norm"]["scale"],np.float32)
+        self.tied=c.get("tie_embeddings",False)
+        self.head=None if self.tied else params["lm_head"]["kernel"]
+        if self.embedding.shape!=(v,h) or self.norm.shape!=(h,) or (self.head is not None and self.head.shape!=(h,v)):
+            raise ValueError("Invalid backbone parameter shapes")
+        schedule=c.get("ssm_layers")
+        n=c.get("mamba_every_n",0)
+        if schedule is not None and (len(set(schedule))!=len(schedule) or any(i<0 or i>=L for i in schedule)):
+            raise ValueError("Invalid SSM schedule")
+        self.layers=[]
+        for i in range(L):
+            ssm=i in schedule if schedule is not None else n>0 and i%n==1%n
+            if ssm:
+                layer=QuantizedMamba(params[f"mamba_{i}"],hidden_size=h,d_state=c.get("mamba_d_state",64),d_conv=c.get("mamba_d_conv",4),expand=c.get("mamba_expand",2),rms_norm_eps=self.eps)
+            else:
+                layer=QuantizedTransformer(params[f"transformer_{i}"],hidden_size=h,num_heads=c["num_heads"],capacity=self.capacity,max_seq_len=self.limit,num_kv_heads=c.get("num_kv_heads"),mla_rank=c.get("mla_rank"),sliding=sliding,rms_norm_eps=self.eps)
+            self.layers.append(layer)
+        self.reset()
+
+    @classmethod
+    def from_checkpoint(cls,directory,**kwargs):
+        params,manifest=load_checkpoint(directory,packed=True)
+        return cls(params,manifest["model_config"],**kwargs)
+
+    def reset(self):
+        self.states=[layer.init_state(self.batch) for layer in self.layers]
+        self.position=0
+
+    def step(self,tokens):
+        ids=np.asarray(tokens)
+        if ids.shape!=(self.batch,) or ids.dtype.kind not in "iu" or np.any(ids<0) or np.any(ids>=self.vocab):
+            raise ValueError("Invalid token IDs")
+        if self.position>= (self.limit if self.sliding else self.capacity):
+            raise ValueError("Context capacity exceeded")
+        x=embedding_rows(self.embedding,ids)
+        states=[]
+        for layer,state in zip(self.layers,self.states):
+            x,state=layer.step(x,state)
+            states.append(state)
+        x=x*self.norm/np.sqrt(np.mean(x*x,axis=-1,keepdims=True)+self.eps)
+        logits=tied_logits(x,self.embedding) if self.tied else dense(x,self.head)
+        self.states=states
+        self.position+=1
+        return logits
+
+    def prefill(self,tokens):
+        ids=np.asarray(tokens)
+        if ids.ndim!=2 or ids.shape[0]!=self.batch or not ids.shape[1] or ids.dtype.kind not in "iu" or np.any(ids<0) or np.any(ids>=self.vocab):
+            raise ValueError("Invalid prompt")
+        if self.position+ids.shape[1]>(self.limit if self.sliding else self.capacity):
+            raise ValueError("Context capacity exceeded")
+        for t in ids.T:
+            logits=self.step(t)
+        return logits
+
+    def generate(self,prompt,max_new_tokens):
+        if type(max_new_tokens)!=int or max_new_tokens<=0:
+            raise ValueError("Invalid generation length")
+        ids=np.asarray(prompt)
+        if ids.ndim!=2 or self.position+ids.shape[1]+max_new_tokens-1>(self.limit if self.sliding else self.capacity):
+            raise ValueError("Context capacity exceeded")
+        logits=self.prefill(ids)
+        result=[]
+        for i in range(max_new_tokens):
+            token=logits.argmax(-1)
+            result.append(token)
+            if i+1<max_new_tokens:
+                logits=self.step(token)
+        return np.stack(result,axis=1)
+
+    def logical_bytes(self):
+        def size(x):
+            if isinstance(x,PackedWeight): return storage_bytes(x)
+            if isinstance(x,dict): return sum(map(size,x.values()))
+            if isinstance(x,(tuple,list)): return sum(map(size,x))
+            return x.nbytes if isinstance(x,np.ndarray) else 0
+        return {"parameters":size(self.params),"cache":size(self.states)}
