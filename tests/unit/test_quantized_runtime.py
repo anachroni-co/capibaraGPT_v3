@@ -75,7 +75,7 @@ def test_runtime(tmp_path,tied,bits,backend):
     a.apply_memory_policy(policy,allow_requantization=True,migration_block=1)
     assert a.states[0] is old and a.position==5
     for before,after in zip(original[:2],a.states[1][:2]):
-        np.testing.assert_array_less(np.abs(before-dequantize(after,8,4,np.float32)),after.scales/2+1e-6)
+        np.testing.assert_array_less(np.abs(before-dequantize(after,8,4,np.float32)),np.broadcast_to(after.scales/2+1e-6,before.shape))
     a.apply_memory_policy(MemoryPolicy(3,4,True,0),allow_requantization=True)
     packed=a.states[1]
     a.apply_memory_policy(MemoryPolicy(3,0,True,0))
