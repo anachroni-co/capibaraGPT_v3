@@ -21,7 +21,9 @@ def tied_logits(x,w,block=128):
     return out
 
 class QuantizedHybridRuntime:
-    def __init__(self,params,config,*,batch=1,capacity=None,sliding=False,dense_backend=dense):
+    def __init__(self,params,config,*,batch=1,capacity=None,sliding=False,dense_backend=dense,cache_bits=0,block_size=64):
+        if cache_bits not in (0,4,8): raise ValueError('Invalid cache precision')
+        self.cache_bits=cache_bits
         self.params=params
         self.dense_backend=dense_backend
         self.config=dict(config)
@@ -50,7 +52,7 @@ class QuantizedHybridRuntime:
             if ssm:
                 layer=QuantizedMamba(params[f"mamba_{i}"],hidden_size=h,d_state=c.get("mamba_d_state",64),d_conv=c.get("mamba_d_conv",4),expand=c.get("mamba_expand",2),rms_norm_eps=self.eps,dense_backend=dense_backend)
             else:
-                layer=QuantizedTransformer(params[f"transformer_{i}"],hidden_size=h,num_heads=c["num_heads"],capacity=self.capacity,max_seq_len=self.limit,num_kv_heads=c.get("num_kv_heads"),mla_rank=c.get("mla_rank"),sliding=sliding,rms_norm_eps=self.eps,dense_backend=dense_backend)
+                layer=QuantizedTransformer(params[f"transformer_{i}"],hidden_size=h,num_heads=c["num_heads"],capacity=self.capacity,max_seq_len=self.limit,num_kv_heads=c.get("num_kv_heads"),mla_rank=c.get("mla_rank"),sliding=sliding,rms_norm_eps=self.eps,dense_backend=dense_backend,cache_bits=cache_bits,block_size=block_size)
             self.layers.append(layer)
         self.reset()
 
@@ -115,6 +117,7 @@ class QuantizedHybridRuntime:
 
     def plan_memory(self,budget_bytes,*,target_window,min_window=1,allow_sliding=False,reserve_bytes=0):
         """Logical persistent budget only; FP32 cache in this backend."""
+        if self.cache_bits: raise ValueError("Compressed cache planning requires precision migration support")
         from models.cama_policy import select_policy
         if reserve_bytes<0 or target_window>self.limit:
             raise ValueError("Invalid memory request")
@@ -130,6 +133,7 @@ class QuantizedHybridRuntime:
                              allowed_bits=(0,),allow_sliding=allow_sliding)
 
     def apply_memory_policy(self,policy,*,allow_eviction=False):
+        if self.cache_bits: raise ValueError('Compressed cache migration not yet supported')
         if policy.bits!=0 or not 0<policy.capacity<=self.limit:
             raise ValueError("Unsupported memory policy")
         if not policy.sliding and self.position>policy.capacity:
