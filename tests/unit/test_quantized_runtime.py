@@ -46,7 +46,7 @@ def test_runtime(tmp_path,tied,bits,backend):
     old=a.states[0]
     cost=a.logical_bytes()
     budget=cost["parameters"]+sum(x.nbytes for x in old)+sum(x.nbytes//3 for x in a.states[1][:2])*2
-    policy=a.plan_memory(budget,target_window=3,allow_sliding=True)
+    policy=a.plan_memory(budget,target_window=3,allow_sliding=True,allow_eviction=True)
     assert policy.capacity==2
     with pytest.raises(ValueError,match="consent"):
         a.apply_memory_policy(policy)
@@ -59,10 +59,16 @@ def test_runtime(tmp_path,tied,bits,backend):
     from models.cama_policy import MemoryPolicy
     from models.cache_quantization import dequantize
     a.reset()
+    a.apply_memory_policy(MemoryPolicy(3,0,True,0))
     a.prefill(ids)
     old=a.states[0]
     original=a.states[1]
-    policy=MemoryPolicy(3,8,True,0)
+    fixed,kv=a._memory_cost(3,8)
+    policy=a.plan_memory(fixed+kv,target_window=3,allow_sliding=True,allowed_bits=(0,8,4),allow_requantization=True)
+    assert policy.bits==8 and policy.capacity==3
+    with pytest.raises(ValueError,match='peak budget'):
+        a.apply_memory_policy(policy,allow_requantization=True,peak_budget_bytes=fixed+kv)
+    assert a.states[1] is original
     with pytest.raises(ValueError,match="consent"):
         a.apply_memory_policy(policy)
     assert a.states[1] is original
