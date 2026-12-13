@@ -1,18 +1,27 @@
 """Reference per-vector cache codecs; not TurboQuant or fused kernels."""
 from typing import NamedTuple
-import jax.numpy as jnp
+import numpy as np
+
+def _namespace(x):
+    if isinstance(x, np.ndarray):
+        return np
+    import jax.numpy as jnp
+    return jnp
 
 class QuantizedBuffer(NamedTuple):
     codes: object
     scales: object
 
 def quantize(x, bits):
+    jnp = _namespace(x)
+    if x.ndim < 1 or x.shape[-1] == 0:
+        raise ValueError('Expected nonempty vector axis')
     if bits not in (4,8):
         raise ValueError("Expected 4 or 8 bits")
     x = x.astype(jnp.float32)
     limit = 127 if bits == 8 else 7
     peak = jnp.max(jnp.abs(x),axis=-1,keepdims=True)
-    scale = jnp.where(peak > 0,peak/limit,1.)
+    scale = jnp.where(peak > 0,jnp.maximum(peak/limit,jnp.finfo(jnp.float32).tiny),1.).astype(jnp.float32)
     q = jnp.clip(jnp.round(x/scale),-limit,limit).astype(jnp.int8)
     if bits == 4:
         q = (q.astype(jnp.int32)+8).astype(jnp.uint8)
@@ -23,6 +32,9 @@ def quantize(x, bits):
 
 def dequantize(buffer,bits,width,dtype):
     q,scale = buffer
+    jnp = _namespace(q)
+    if bits not in (4,8) or width <= 0 or q.shape[-1] != ((width+1)//2 if bits==4 else width) or scale.shape != q.shape[:-1]+(1,):
+        raise ValueError('Invalid buffer shape')
     if bits == 4:
         q = jnp.stack((q & 15,q >> 4),axis=-1).reshape(q.shape[:-1]+(q.shape[-1]*2,))
         q = q[...,:width].astype(jnp.int32)-8
