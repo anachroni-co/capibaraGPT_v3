@@ -1,0 +1,68 @@
+name: LiteRT recurrent export
+on:
+  pull_request:
+    paths:
+      - 'models/litert_ssm.py'
+      - 'models/litert_quantized_dense.py'
+      - 'models/litert_dense_backend.py'
+      - 'models/litert_deployment.py'
+      - 'models/quantized_*.py'
+      - 'tests/unit/test_quantized_runtime.py'
+      - 'models/cama_policy.py'
+      - 'models/cama_validation.py'
+      - 'models/cache_quantization.py'
+      - 'models/quantization_sensitivity.py'
+      - 'models/weight_quantization.py'
+      - 'tests/unit/test_litert_quantized_dense.py'
+      - 'models/litert_mamba.py'
+      - 'models/litert_transformer.py'
+      - 'models/litert_backbone.py'
+      - 'tests/unit/test_litert_backbone.py'
+      - 'tests/unit/test_litert_transformer.py'
+      - 'models/lmtp_flax.py'
+      - 'tests/unit/test_litert_mamba.py'
+      - 'models/cpu_scan.py'
+      - 'tests/unit/test_litert_ssm.py'
+      - '.github/workflows/litert-export.yml'
+  push:
+    branches: [fix/canonical-core-stabilization]
+    paths:
+      - 'models/litert_ssm.py'
+      - 'models/litert_quantized_dense.py'
+      - 'models/litert_dense_backend.py'
+      - 'models/litert_deployment.py'
+      - 'models/quantized_*.py'
+      - 'tests/unit/test_quantized_runtime.py'
+      - 'models/cama_policy.py'
+      - 'models/cama_validation.py'
+      - 'models/cache_quantization.py'
+      - 'models/quantization_sensitivity.py'
+      - 'models/weight_quantization.py'
+      - 'tests/unit/test_litert_quantized_dense.py'
+      - 'models/litert_mamba.py'
+      - 'models/litert_transformer.py'
+      - 'models/litert_backbone.py'
+      - 'tests/unit/test_litert_backbone.py'
+      - 'tests/unit/test_litert_transformer.py'
+      - 'models/lmtp_flax.py'
+      - 'tests/unit/test_litert_mamba.py'
+      - 'tests/unit/test_litert_ssm.py'
+      - '.github/workflows/litert-export.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  conversion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TF_NUM_INTEROP_THREADS: '1'
+      TF_NUM_INTRAOP_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install tensorflow-cpu==2.18.0 'jax[cpu]==0.4.38' flax==0.10.2 optax==0.2.4 pytest
+      - run: python -c "import tensorflow as tf; print(tf.__version__)"
+      - run: python -m pytest -o addopts='' tests/unit/test_litert_ssm.py tests/unit/test_litert_mamba.py tests/unit/test_litert_transformer.py tests/unit/test_litert_backbone.py tests/unit/test_litert_quantized_dense.py tests/unit/test_quantized_runtime.py -v

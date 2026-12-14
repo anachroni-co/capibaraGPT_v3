@@ -1,0 +1,14 @@
+name: CI permissions probe
+on:
+  push:
+    branches: [fix/canonical-core-stabilization]
+    paths:
+      - '.github/workflows/ci-permissions-probe.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Runner started with contents read"

@@ -4,16 +4,37 @@ on:
     paths:
       - 'models/lmtp_flax.py'
       - 'models/selective_scan.py'
+      - 'models/scan_dispatch.py'
+      - 'models/cpu_scan.py'
+      - 'tests/unit/test_cpu_scan.py'
+      - 'models/pallas_scan.py'
+      - 'tests/unit/test_pallas_scan.py'
+      - 'tests/unit/test_scan_dispatch.py'
+      - 'models/hybrid_cache.py'
+      - 'models/cache_quantization.py'
+      - 'models/quantized_attention.py'
+      - 'tests/unit/test_quantized_attention.py'
+      - 'models/cama_controller.py'
+      - 'config/model_config.py'
+      - 'tests/unit/test_cama_controller.py'
       - 'tests/unit/test_selective_scan.py'
       - 'training/lmtp_flax_trainer.py'
       - 'tests/unit/test_canonical_core_stabilization.py'
+      - '.github/workflows/canonical-core.yml'
+  push:
+    branches: [fix/canonical-core-stabilization]
+    paths:
+      - 'models/**'
+      - 'training/lmtp_flax_trainer.py'
+      - 'config/model_config.py'
+      - 'tests/unit/**'
       - '.github/workflows/canonical-core.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   numerical:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -21,4 +42,4 @@ jobs:
           python-version: '3.11'
       - run: pip install 'jax[cpu]==0.4.38' 'flax==0.10.2' 'optax==0.2.4' pytest
       - run: python -c "import jax, flax, optax; print(jax.devices())"
-      - run: python -m pytest tests/unit/test_canonical_core_stabilization.py tests/unit/test_selective_scan.py -v
+      - run: python -m pytest -o addopts='' tests/unit/test_canonical_core_stabilization.py tests/unit/test_selective_scan.py tests/unit/test_cama_controller.py tests/unit/test_scan_dispatch.py tests/unit/test_pallas_scan.py tests/unit/test_cpu_scan.py tests/unit/test_quantized_attention.py tests/unit/test_cache_codec_numpy.py tests/unit/test_block_attention_numpy.py -v
