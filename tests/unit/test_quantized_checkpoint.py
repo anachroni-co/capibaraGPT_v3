@@ -84,3 +84,19 @@ def test_reject_invalid_bundle(tmp_path,fault):
     manifest.write_text(json.dumps(m))
     with pytest.raises(ValueError):
         load_checkpoint(root,packed=True)
+
+
+def test_digest_without_hashlib_file_digest(tmp_path,monkeypatch):
+    # hashlib.file_digest only exists on Python >= 3.11; pyproject supports >= 3.9.
+    import hashlib
+    from models import litert_deployment, quantized_checkpoint
+    monkeypatch.delattr(hashlib,"file_digest",raising=False)
+    data=b"capibara"*300_000
+    path=tmp_path/"blob"
+    path.write_bytes(data)
+    expected=hashlib.sha256(data).hexdigest()
+    assert quantized_checkpoint._digest(path)==expected
+    assert litert_deployment.digest(path)==expected
+    params={"mamba_0":{"Dense_0":{"kernel":np.ones((2,64),np.float32)}}}
+    root=save_checkpoint(tmp_path/"bundle",params,model_config={},source_revision="test")
+    load_checkpoint(root)

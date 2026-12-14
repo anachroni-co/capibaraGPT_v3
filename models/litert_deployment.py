@@ -10,7 +10,10 @@ from models.litert_quantized_dense import export_packed_dense,run_packed_dense
 
 def digest(path):
     with path.open("rb") as f:
-        return hashlib.file_digest(f,"sha256").hexdigest()
+        h=hashlib.sha256()
+        for chunk in iter(lambda: f.read(1<<20),b""):
+            h.update(chunk)
+        return h.hexdigest()
 
 def projection_keys(params,batch):
     keys=set()

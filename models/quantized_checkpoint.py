@@ -8,7 +8,10 @@ from models.weight_quantization import PackedWeight, candidate_bits, quantize_we
 
 def _digest(path):
     with path.open("rb") as f:
-        return hashlib.file_digest(f,"sha256").hexdigest()
+        h=hashlib.sha256()
+        for chunk in iter(lambda: f.read(1<<20),b""):
+            h.update(chunk)
+        return h.hexdigest()
 
 def save_checkpoint(directory, params, *, model_config, source_revision, group_size=64, default_bits=4, precision_policy=None):
     if not source_revision or default_bits not in (4,8) or group_size<=0 or group_size%2:
