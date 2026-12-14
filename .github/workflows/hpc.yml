@@ -5,8 +5,12 @@ on:
   pull_request:
     paths:
       - 'training/hpc/**'
+      - 'services/training/**'
+      - 'requirements-training-api.txt'
       - 'scripts/train_eurohpc.py'
       - 'scripts/hpc_jax_smoke.py'
+      - 'scripts/train_jax_hpc.py'
+      - 'scripts/slurm/train_marenostrum5.sh'
       - 'tests/unit/test_hpc*.py'
       - '.github/workflows/hpc.yml'
   workflow_dispatch:
@@ -21,10 +25,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
-      - run: pip install pytest numpy  # numpy: required by tests/conftest.py
+      - run: pip install pytest numpy 'pydantic>=2,<3'  # numpy: required by tests/conftest.py
       - run: python -c "from training.hpc import EuroHPCTrainer, DistributedBackend"
       - run: python scripts/train_eurohpc.py --system marenostrum5 --nodes 4 --dry-run
-      - run: python -m pytest tests/unit/test_hpc_module.py tests/unit/test_hpc_control_plane.py tests/unit/test_hpc_jax_distributed.py -v
+      - run: python -m pytest tests/unit/test_hpc_module.py tests/unit/test_hpc_control_plane.py tests/unit/test_hpc_jax_distributed.py tests/unit/test_hpc_dataset.py tests/unit/test_hpc_experiment_config.py tests/unit/test_hpc_remote.py -v
 
-      - run: pip install 'jax[cpu]==0.4.38'
+      - run: pip install 'jax[cpu]==0.4.38' 'flax==0.10.2' 'optax==0.2.4' 'orbax-checkpoint==0.11.5'
       - run: JAX_PLATFORMS=cpu XLA_FLAGS=--xla_force_host_platform_device_count=2 python scripts/hpc_jax_smoke.py --platform cpu --expected-local-devices 2
+
+      - run: JAX_PLATFORMS=cpu XLA_FLAGS=--xla_force_host_platform_device_count=2 python -m pytest tests/unit/test_hpc_jax_training.py -v
+
+      - run: bash -n scripts/slurm/train_marenostrum5.sh
+      - run: python scripts/train_jax_hpc.py --help
+
+      - run: pip install -r requirements-training-api.txt sentencepiece==0.2.1
+      - run: python -m pytest tests/unit/test_hpc_training_api.py tests/unit/test_hpc_metrics.py tests/unit/test_hpc_experiment_analysis.py tests/unit/test_hpc_stabilization.py tests/unit/test_hpc_submission_safety.py tests/unit/test_hpc_attempts.py tests/unit/test_hpc_recovery_plan.py tests/unit/test_hpc_compute_router.py tests/unit/test_hpc_recovery_dispatch.py tests/unit/test_hpc_recovery_api.py tests/unit/test_hpc_registry_export.py tests/unit/test_hpc_processing_ledger.py tests/unit/test_hpc_local_database.py tests/unit/test_hpc_migration_outbox.py tests/unit/test_hpc_github_registry.py tests/unit/test_hpc_atomic_journal.py tests/unit/test_hpc_runtime_provenance.py tests/unit/test_hpc_runtime_evidence.py tests/unit/test_hpc_registry_v2.py tests/unit/test_hpc_google_tpu.py tests/unit/test_hpc_budget_view.py tests/unit/test_hpc_accounting_journal.py tests/unit/test_hpc_profile_view.py tests/unit/test_hpc_remote_coordinator.py tests/unit/test_hpc_research_dashboard.py tests/unit/test_hpc_cpu_pipeline.py tests/unit/test_hpc_cpu_shards.py tests/unit/test_hpc_dataset_transfer.py tests/unit/test_hpc_dataset_lifecycle.py tests/unit/test_hpc_managed_datasets.py tests/unit/test_hpc_dataset_queue.py tests/unit/test_hpc_dataset_cleanup.py tests/unit/test_hpc_cpu_queue.py tests/unit/test_hpc_local_dispatcher.py tests/unit/test_hpc_native_inputs.py tests/unit/test_hpc_connectivity.py tests/unit/test_hpc_worker_status.py tests/unit/test_hpc_publication_service.py tests/unit/test_hpc_codespaces.py tests/unit/test_hpc_desktop_integration.py -v

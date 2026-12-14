@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Capibara Training Studio
+Exec=capibara-training-studio
+Terminal=true
+Categories=Development;Science;

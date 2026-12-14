@@ -1,0 +1,1 @@
+Dashboard reads attempt lineage and server feature flag. Recovery requires a displayed checkpoint, interrupted first attempt and explicit confirmation. A pending receipt can be reconciled without resubmission. CI HTTP fixture enables recovery only with simulated compute. Production app factory still leaves recovery disabled. No real SLURM validation.

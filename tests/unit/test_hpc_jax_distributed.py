@@ -16,13 +16,15 @@ def test_local_runtime():
     jax.distributed.initialize.assert_not_called()
 
 
-def test_slurm_runtime_initializes_before_device_queries():
+def test_slurm_runtime_initializes_before_device_queries(monkeypatch):
+    monkeypatch.setenv("CAPIBARA_LOCAL_DEVICE_COUNT", "4")
     jax = Mock()
     jax.process_count.return_value = 2
     jax.process_index.return_value = 1
     assert initialize_jax(env(), jax_module=jax) == RuntimeTopology(2, 1)
     jax.distributed.initialize.assert_called_once_with(
-        cluster_detection_method="slurm", num_processes=2, process_id=1
+        cluster_detection_method="slurm", num_processes=2, process_id=1,
+        local_device_ids=[0, 1, 2, 3]
     )
     assert jax.mock_calls[0][0] == "distributed.initialize"
 

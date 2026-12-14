@@ -362,8 +362,9 @@ def create_deepspeed_config(
         learning_rate: Base learning rate
         use_cpu_offload: Enable CPU offloading
         use_nvme_offload: Enable NVMe offloading
-        zero_stage: Explicit ZeRO stage (0-3). If None, it is chosen from
-            the model size and available GPU memory.
+        zero_stage: Explicit ZeRO stage (1-3). If None, it is chosen from
+            the model size and available GPU memory. NVMe offload requires
+            stage 3.
 
     Returns:
         Optimized DeepSpeedConfig
@@ -409,17 +410,14 @@ def create_deepspeed_config(
         offload_param = OffloadDevice.NONE
 
     if requested_stage is not None:
-        # Explicit stage overrides the memory heuristic. Optimizer offload
-        # applies to any ZeRO stage; parameter offload only to stage 3.
+        if type(requested_stage) is not int or requested_stage not in (1, 2, 3):
+            raise ValueError("ZeRO stage must be 1, 2 or 3")
         zero_stage = ZeROStage(requested_stage)
-        if use_nvme_offload:
-            offload_device = OffloadDevice.NVME
-        elif use_cpu_offload:
-            offload_device = OffloadDevice.CPU
-        else:
-            offload_device = OffloadDevice.NONE
-        offload_opt = offload_device if zero_stage != ZeROStage.DISABLED else OffloadDevice.NONE
-        offload_param = offload_device if zero_stage == ZeROStage.STAGE_3 else OffloadDevice.NONE
+        if use_nvme_offload and zero_stage != ZeROStage.STAGE_3:
+            raise ValueError("NVMe parameter offload requires ZeRO Stage 3")
+        offload_opt = (OffloadDevice.NVME if use_nvme_offload else
+                       OffloadDevice.CPU if use_cpu_offload else OffloadDevice.NONE)
+        offload_param = offload_opt if zero_stage == ZeROStage.STAGE_3 else OffloadDevice.NONE
 
     logger.info(f"Creating DeepSpeed config for {model_size}: ZeRO Stage {zero_stage.value}, "
                 f"batch_size={train_batch_size}, offload_opt={offload_opt.value}")

@@ -1,0 +1,61 @@
+"""CI-only HTTP fixture. Never imports SSH or submits real compute."""
+import os
+from pathlib import Path
+from training.hpc.cluster_config import ClusterConfig
+from training.hpc.compute_provider import JobRef, JobState, JobStatus
+from services.training.api import create_app
+from services.training.experiment_service import ExperimentStore
+from services.training.sync_outbox import SyncOutbox
+from services.training.budget_view import BudgetView
+from training.hpc.experiment_registry import ExperimentRegistry
+from services.training.runtime_evidence import RuntimeEvidenceStore
+
+
+class SimulatedProvider:
+    name = "marenostrum5"
+
+    def __init__(self):
+        self.jobs = {}
+
+    def submit(self, experiment_id):
+        job = str(1000 + len(self.jobs))
+        self.jobs[job] = JobState.RUNNING
+        return JobRef(self.name, job)
+
+    def status(self, ref):
+        state = self.jobs[ref.scheduler_id]
+        return JobStatus(ref, state, state.value)
+
+    def cancel(self, ref):
+        self.jobs[ref.scheduler_id] = JobState.CANCELLED
+
+    def runtime_provenance(self, ref):
+        self.jobs[ref.scheduler_id]
+        return ""
+
+    def accounting(self, ref):
+        return {"elapsed_seconds":3600,"allocated_gpus":4,"allocated_gpu_hours":4.0}
+
+    def checkpoints(self, ref):
+        return [{"step": 20, "metadata_present": True, "restore_verified": False}]
+
+    def submit_recovery(self, experiment_id, checkpoint_step):
+        assert checkpoint_step == 20
+        return self.submit(experiment_id)
+
+    def logs(self, ref, stream):
+        self.jobs[ref.scheduler_id]
+        return '{"step":1,"loss":2.5,"tokens":128,"tokens_per_second":64.0}\n' if stream == "out" else ""
+
+
+def app_factory():
+    if os.environ.get("CAPIBARA_CI_SIMULATED") != "1":
+        raise RuntimeError("CI fixture only")
+    db = Path(os.environ["CAPIBARA_CI_DB"])
+    profile = ClusterConfig("ci", "sim", "sim", "/repo", "/venv/python",
+                            "/runs", 2, 60, 16, 128, 480)
+    return create_app(token=os.environ["TRAINING_API_TOKEN"],
+                      store=ExperimentStore(db), profile=profile,
+                      datasets={"ci-corpus": "/simulated/tokens"},
+                      provider_factory=lambda _: SimulatedProvider(), enable_remote_resume=True,
+                      budget_view=BudgetView(ExperimentRegistry(db),profile), sync_outbox=SyncOutbox(db), runtime_evidence=RuntimeEvidenceStore(db))

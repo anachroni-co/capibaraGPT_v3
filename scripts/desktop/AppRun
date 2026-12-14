@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")" && pwd)"
+export CAPIBARA_APPIMAGE_ROOT="$root/opt/capibara-training-studio"
+# This candidate intentionally uses the host Python 3.12 stdlib and GTK.
+if [[ ! -x /usr/bin/python3.12 ]]; then
+    echo "Python 3.12 is required on the host." >&2
+    exit 1
+fi
+if [[ "${1:-}" == "--check-runtime" && $# == 1 ]]; then
+    cd "$CAPIBARA_APPIMAGE_ROOT/controller"
+    "$CAPIBARA_APPIMAGE_ROOT/venv/bin/python" -B -c 'from services.training.app import app_factory; from services.training.local_dispatcher import dispatch; import numpy, sentencepiece; print("CPU controller imports OK")'
+    exit 0
+fi
+if (( $# != 0 )); then
+    echo "Unexpected arguments" >&2
+    exit 1
+fi
+exec "$root/usr/bin/capibara-training-studio"

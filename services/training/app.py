@@ -1,0 +1,49 @@
+"""Uvicorn app factory; all deployment configuration comes from the server."""
+import json
+import os
+from pathlib import Path
+from training.hpc.cluster_config import ClusterConfig
+from training.hpc.providers.marenostrum5 import MareNostrumProvider
+from training.hpc.remote.ssh_client import SSHClient
+from .local_database import configured_database
+from .api import create_app
+from .atomic_journal import AtomicJournal
+from .runtime_evidence import RuntimeEvidenceStore
+from .sync_outbox import SyncOutbox
+from .publication_service import PublicationService
+from .budget_view import BudgetView
+from .accounting_journal import AccountingJournal
+from .hpc_profile_view import HPCProfileView
+from .managed_datasets import ManagedDatasets
+from .dataset_lifecycle import DatasetLifecycle
+from .dataset_transfer import DatasetTransfer
+from .dataset_queue import DatasetQueue
+from .cpu_queue import configured_cpu_queue
+from .connectivity import Connectivity, GuardedTransport
+
+
+def app_factory():
+    if os.environ.get('CAPIBARA_CODESPACES_CLIENT')=='1' or os.environ.get('CODESPACES')=='true':
+        raise RuntimeError('Production controller disabled in Codespaces')
+    cfg = json.loads(Path(os.environ["CAPIBARA_TRAINING_PROFILE"]).read_text())
+    profile = ClusterConfig(**cfg["cluster"])
+    if profile.total_gpu_minutes is None:
+        raise ValueError("Configure total_gpu_minutes before enabling submissions")
+    store, registry, ledger, catalog = configured_database(cfg)
+    connectivity = Connectivity(store.path)
+    transport = GuardedTransport(SSHClient(cfg["ssh_alias"]),connectivity)
+    managed = None
+    lifecycle = None
+    if cfg.get('managed_dataset_root'):
+        lifecycle = DatasetLifecycle(catalog, DatasetTransfer(catalog,transport,cfg['managed_dataset_root']))
+        managed = ManagedDatasets(catalog,cfg['managed_dataset_root'])
+    outbox=SyncOutbox(store.path)
+    publication=PublicationService(outbox,connectivity) if cfg.get('github_registry_enabled') is True else None
+    return create_app(token=os.environ["CAPIBARA_TRAINING_TOKEN"],
+        store=store, profile=profile,
+        datasets=cfg.get("datasets",{}), managed_datasets=managed, dataset_lifecycle=lifecycle, dataset_queue=DatasetQueue(lifecycle) if lifecycle else None,
+        connectivity=connectivity, cpu_queue=configured_cpu_queue(cfg,ledger,catalog), atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
+        sync_outbox=outbox, publication_service=publication, budget_view=BudgetView(registry,profile), accounting_journal=AccountingJournal(store.path),
+        profile_view=HPCProfileView(profile,transport,cfg.get("datasets",{})),
+        provider_factory=lambda resolve: MareNostrumProvider(profile, transport, registry, resolve,
+            atomic_journal=AtomicJournal(store, registry)))
