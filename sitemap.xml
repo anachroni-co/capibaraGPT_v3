@@ -58,7 +58,13 @@
         <loc>https://anachroni-co.github.io/capibaraGPT_v3/guides/hpc-jax-runtime/</loc>
       </url>
       <url>
+        <loc>https://anachroni-co.github.io/capibaraGPT_v3/guides/hybrid-state-cache/</loc>
+      </url>
+      <url>
         <loc>https://anachroni-co.github.io/capibaraGPT_v3/guides/marenostrum5-training/</loc>
+      </url>
+      <url>
+        <loc>https://anachroni-co.github.io/capibaraGPT_v3/guides/pallas-gpu-validation/</loc>
       </url>
       <url>
         <loc>https://anachroni-co.github.io/capibaraGPT_v3/hecho/2026-02-14-documentacion-y-limpieza/</loc>
