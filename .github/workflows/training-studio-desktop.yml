@@ -1,7 +1,7 @@
 name: Training Studio Desktop
 on:
   push:
-    branches: ['feat/training-studio-hpc']
+    branches: ['main']
     paths:
       - 'apps/training_studio_desktop/**'
       - '.github/workflows/training-studio-desktop.yml'

@@ -1,7 +1,7 @@
 name: HPC control plane
 on:
   push:
-    branches: ['feat/training-studio-hpc']
+    branches: ['main']
   pull_request:
     paths:
       - 'training/hpc/**'

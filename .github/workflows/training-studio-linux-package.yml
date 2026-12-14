@@ -2,7 +2,7 @@ name: Training Studio Linux package
 on:
   workflow_dispatch:
   push:
-    branches: ['feat/training-studio-hpc']
+    branches: ['main']
     paths:
       - 'scripts/desktop/**'
       - 'apps/training_studio_desktop/**'
@@ -10,6 +10,8 @@ on:
       - 'services/training/**'
       - 'training/hpc/**'
       - 'requirements-training-api.txt'
+      - 'services/__init__.py'
+      - 'training/__init__.py'
       - '.github/workflows/training-studio-linux-package.yml'
 permissions:
   contents: read

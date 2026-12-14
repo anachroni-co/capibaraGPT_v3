@@ -1,7 +1,7 @@
 name: Safety mutation tests
 on:
   push:
-    branches: ['feat/training-studio-hpc']
+    branches: ['main']
   workflow_dispatch:
 permissions:
   contents: read
