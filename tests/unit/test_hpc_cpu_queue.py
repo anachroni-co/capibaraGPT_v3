@@ -1,6 +1,6 @@
 from unittest.mock import patch
 import pytest
-from services.training.cpu_queue import CPUQueue
+from services.training.cpu_queue import CPUQueue, MODEL_VOCAB_SIZE
 from services.training.local_database import open_local_database
 
 
@@ -86,10 +86,10 @@ def test_reconcile_verified_results_without_reprocessing(tmp_path):
     shard=bundle/"shard_00000.npy"
     np.save(shard,np.array([2,4,3],dtype=np.int32))
     manifest=bundle/"dataset-manifest.json"
-    manifest.write_text(json.dumps({"schema_version":"1.0","corpus_sha256":sha,"tokenizer_sha256":request["model_sha256"],"implementation_sha":q.revision,"sentencepiece_version":spm.__version__,"shard_tokens":100,"model_vocab_size":32000,"vocab_size":32,"total_tokens":3,"shards":[{"name":shard.name,"sha256":file_digest(shard),"size_bytes":shard.stat().st_size,"tokens":3}]}))
+    manifest.write_text(json.dumps({"schema_version":"1.0","corpus_sha256":sha,"tokenizer_sha256":request["model_sha256"],"implementation_sha":q.revision,"sentencepiece_version":spm.__version__,"shard_tokens":100,"model_vocab_size":MODEL_VOCAB_SIZE,"vocab_size":32,"total_tokens":3,"shards":[{"name":shard.name,"sha256":file_digest(shard),"size_bytes":shard.stat().st_size,"tokens":3}]}))
     d=file_digest(manifest)
     q.catalog.register(d,manifest.stat().st_size,"local",str(manifest))
-    k=operation_key(input_sha256=sha,operation="sentencepiece_shards",implementation_sha=q.revision,parameters={"model_sha256":request["model_sha256"],"sentencepiece":spm.__version__,"shard_tokens":100,"model_vocab_size":32000,"format":"npy-int32-v1"})
+    k=operation_key(input_sha256=sha,operation="sentencepiece_shards",implementation_sha=q.revision,parameters={"model_sha256":request["model_sha256"],"sentencepiece":spm.__version__,"shard_tokens":100,"model_vocab_size":MODEL_VOCAB_SIZE,"format":"npy-int32-v1"})
     q.ledger.claim(k,"local_cpu")
     q.ledger.complete(k,"local_cpu",d)
     with sqlite3.connect(q.path) as db:
@@ -99,3 +99,14 @@ def test_reconcile_verified_results_without_reprocessing(tmp_path):
         normal.assert_not_called()
         encode.assert_not_called()
     assert q.list()[0]["dataset_sha256"]==d
+
+
+def test_prepared_vocab_matches_native_presets():
+    # train_jax_hpc.py hands get_preset_config(preset).vocab_size to
+    # DistributedTokenDataset, which requires an exact manifest match.
+    from config.model_config import get_preset_config
+    from training.hpc.experiment_config import ExperimentConfig
+    import dataclasses
+    presets={"small","medium","large"}
+    assert {f.default for f in dataclasses.fields(ExperimentConfig) if f.name=="preset"}<=presets
+    assert {get_preset_config(p).vocab_size for p in presets}=={MODEL_VOCAB_SIZE}

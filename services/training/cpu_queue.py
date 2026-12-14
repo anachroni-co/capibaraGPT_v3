@@ -11,6 +11,12 @@ from .processing_ledger import operation_key
 from .worker_lock import worker_lock
 from .native_inputs import NativeInputs
 
+# Vocabulary size of the native model presets (config/model_config.py: small,
+# medium, large). train_jax_hpc.py requires the dataset manifest to match it
+# exactly. Kept as a constant because the desktop package ships services/training
+# without config/; tests/unit/test_hpc_cpu_queue.py guards against drift.
+MODEL_VOCAB_SIZE=50257
+
 
 class CPUQueue:
     def __init__(self,ledger,catalog,documents,models,corpus_root,shard_root,revision):
@@ -97,7 +103,7 @@ class CPUQueue:
                 corpus=prepare_text(inputs,self.corpus_root,self.ledger,self.catalog,self.revision)
                 with closing(sqlite3.connect(self.path)) as db,db:
                     db.execute("UPDATE cpu_tasks SET corpus_sha256=? WHERE id=?",(corpus["sha256"],ident))
-                dataset=prepare_shards(corpus["sha256"],model,self.shard_root,self.ledger,self.catalog,self.revision,shard_tokens=request["shard_tokens"])
+                dataset=prepare_shards(corpus["sha256"],model,self.shard_root,self.ledger,self.catalog,self.revision,shard_tokens=request["shard_tokens"],model_vocab_size=MODEL_VOCAB_SIZE)
                 with closing(sqlite3.connect(self.path)) as db,db:
                     db.execute("UPDATE cpu_tasks SET state='COMPLETED',dataset_sha256=? WHERE id=? AND state='RUNNING'",(dataset["sha256"],ident))
             except Exception:
@@ -138,12 +144,12 @@ class CPUQueue:
             dataset_key=operation_key(input_sha256=corpus["sha256"],operation="sentencepiece_shards",
                 implementation_sha=self.revision,parameters={"model_sha256":request["model_sha256"],
                     "sentencepiece":spm.__version__,"shard_tokens":request["shard_tokens"],
-                    "model_vocab_size":32000,"format":"npy-int32-v1"})
+                    "model_vocab_size":MODEL_VOCAB_SIZE,"format":"npy-int32-v1"})
             dataset=self._verified_receipt(dataset_key)
             manifest=verify_dataset(dataset["locator"])
             if (manifest["corpus_sha256"],manifest["tokenizer_sha256"],manifest["implementation_sha"],
                 manifest["shard_tokens"],manifest["model_vocab_size"],manifest["sentencepiece_version"])!=(
-                corpus["sha256"],request["model_sha256"],self.revision,request["shard_tokens"],32000,spm.__version__):
+                corpus["sha256"],request["model_sha256"],self.revision,request["shard_tokens"],MODEL_VOCAB_SIZE,spm.__version__):
                 raise ValueError("Dataset receipt mismatch")
             with closing(sqlite3.connect(self.path)) as db,db:
                 db.execute("BEGIN IMMEDIATE")
