@@ -31,7 +31,10 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from functools import partial
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from models.lmtp_flax import LMTPWrapper
 
 logger = logging.getLogger(__name__)
 

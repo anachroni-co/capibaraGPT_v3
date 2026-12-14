@@ -9,6 +9,7 @@ This is the main orchestrator that integrates all meta-consensus components:
 - Real-time optimization and adaptation
 """
 
+import os
 import logging
 import asyncio
 import time

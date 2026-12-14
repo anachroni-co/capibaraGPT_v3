@@ -8,6 +8,7 @@ This module extends the original HuggingFace consensus strategy with:
 - Support for 1000+ specialized models
 """
 
+import os
 import logging
 import asyncio
 from typing import Dict, List, Optional, Any, Tuple, Union

@@ -940,8 +940,6 @@ def get_consensus_cache(config: Optional[CacheConfig] = None) -> DistributedCons
 # Export main components
 __all__ = [
     'DistributedConsensusCache',
-    'ConsensusMemoryPool',
-    'ConsensusMemoryManager',
     'CacheConfig',
     'CacheLevel',
     'CompressionType',

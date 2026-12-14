@@ -12,6 +12,7 @@ optimizations from comp-consensus branch:
 - Adaptive batch sizing for optimal throughput
 """
 
+import math
 import logging
 import asyncio
 import time

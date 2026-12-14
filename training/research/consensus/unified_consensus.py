@@ -5,12 +5,14 @@ Merges the functionality of consensus_destiling.py and consensus_strategies.py
 
 import os
 import sys
+import json
 import time
 import logging
 import asyncio
 import hashlib
 import numpy as np
 from pathlib import Path
+from datetime import datetime
 from functools import partial
 from dataclasses import dataclass, field
 from collections import defaultdict, Counter
@@ -19,12 +21,14 @@ from typing import Dict, List, Optional, Any, Tuple, Union, Callable
 
 # JAX imports with fallbacks
 try:
+    import jax
     from flax import linen as nn
     from jax import numpy as jnp
     from flax.training import train_state
 except ImportError:
     # Fallback implementations
     import numpy as jnp
+    jax = None
     nn = None
     train_state = None
 
@@ -33,6 +37,12 @@ try:
     import optax
 except ImportError:
     optax = None
+
+# Weights & Biases import with fallback
+try:
+    import wandb
+except ImportError:
+    wandb = None
 
 # Get project root
 script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -399,7 +409,7 @@ class EnhancedRefiner(CapibaraRefiner):
         phase_config = config.refiner_configs[phase_name]
         
         super().__init__(
-            refiner_models=refiners,
+            refiner_models=refiner_models,
             max_iterations=phase_config["max_iterations"]
         )
         

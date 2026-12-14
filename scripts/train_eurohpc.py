@@ -91,7 +91,8 @@ def parse_args():
         choices=["deepspeed", "fsdp", "ddp"],
         help="Distributed backend"
     )
-    parser.add_argument("--zero-stage", type=int, default=2, choices=[1, 2, 3], help="ZeRO stage")
+    parser.add_argument("--zero-stage", type=int, default=None, choices=[1, 2, 3],
+                        help="ZeRO stage (default: chosen from model size and GPU memory)")
     parser.add_argument("--cpu-offload", action="store_true", help="Enable CPU offloading")
 
     # Checkpointing

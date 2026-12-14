@@ -513,7 +513,7 @@ def test_public_hpc_exports():
 
 
 def test_explicit_zero_stage_and_offload():
-    cfg = create_deepspeed_config(model_size="3B", requested_zero_stage=3, use_cpu_offload=True)
+    cfg = create_deepspeed_config(model_size="3B", zero_stage=3, use_cpu_offload=True)
     assert cfg.zero.stage == ZeROStage.STAGE_3
     assert cfg.zero.offload_param == OffloadDevice.CPU
     assert cfg.zero.offload_optimizer == OffloadDevice.CPU
