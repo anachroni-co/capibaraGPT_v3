@@ -40,3 +40,34 @@ def test_errors_redacted():
     result=v.preflight()
     assert not result["ready_for_review"]
     assert "private credentials" not in str(result)
+
+
+def test_discovery_only_current_user():
+    v,t=setup()
+    t.run.side_effect=["nct123\n","mn5|nct123|project|acc|normal,debug\nmn5|other|secret|acc|normal\n","acc*\ncpu\n"]
+    result=v.discover()
+    assert result["user"]=="nct123"
+    assert result["associations"]==[{"cluster":"mn5","account":"project","partition":"acc","qos":["normal","debug"]}]
+    assert result["visible_partitions"]==["acc","cpu"]
+    assert not result["submission_authorized"]
+    assert not result["allocation_balance_verified"]
+    assert [c.args[0][0] for c in t.run.call_args_list]==["id","sacctmgr","sinfo"]
+
+
+def test_discovery_stops_without_verified_identity():
+    v,t=setup()
+    t.run.side_effect=RuntimeError("sensitive diagnostic")
+    result=v.discover()
+    assert result["user"] is None
+    assert result["checks"]=={"identity":"unavailable"}
+    assert "sensitive diagnostic" not in str(result)
+    assert t.run.call_count==1
+
+
+def test_discovery_malformed_associations_fail_closed():
+    v,t=setup()
+    t.run.side_effect=["nct123","mn5|nct123|project|acc|bad value","acc"]
+    result=v.discover()
+    assert result["checks"]["associations"]=="unavailable"
+    assert result["associations"]==[]
+    assert result["visible_partitions"]==["acc"]

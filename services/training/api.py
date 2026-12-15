@@ -119,6 +119,16 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         except Exception:
             raise HTTPException(503,"Diagnostic unavailable") from None
 
+    @app.post("/hpc/discovery")
+    def hpc_discovery():
+        require_online()
+        if profile_view is None:
+            raise HTTPException(409,"Profile view unavailable")
+        try:
+            return coordinator.read((provider.name,"discovery"),profile_view.discover,cache=False)
+        except Exception:
+            raise HTTPException(503,"Discovery unavailable") from None
+
     @app.get("/hpc/query-coordinator")
     def query_coordinator():
         return coordinator.stats()

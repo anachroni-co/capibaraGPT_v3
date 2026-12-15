@@ -15,6 +15,9 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 MUTANTS = [
+    ("discovery-user-binding", "services/training/hpc_profile_view.py",
+     "if owner!=user:", "if False:",
+     "tests/unit/test_hpc_profile_view.py"),
     ("budget-overrun", "training/hpc/experiment_registry.py",
      "if used + gpu_minutes > budget:", "if False:",
      "tests/unit/test_hpc_submission_safety.py"),
