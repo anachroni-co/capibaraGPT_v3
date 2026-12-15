@@ -1,6 +1,7 @@
 import Config
 config :training_studio, TrainingStudioWeb.Endpoint,
-  url: [host: "localhost"],
+  url: [host: "127.0.0.1", port: 4001, scheme: "http"],
+  check_origin: ["http://127.0.0.1:4001", "http://localhost:4001"],
   http: [ip: {127, 0, 0, 1}, port: 4001],
   server: false,
   pubsub_server: TrainingStudio.PubSub,

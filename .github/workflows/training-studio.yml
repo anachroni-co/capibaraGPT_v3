@@ -25,6 +25,17 @@ jobs:
       - run: mix deps.get
       - run: mix compile
       - run: mix test
+      - name: Verify actual WebSocket upgrade origin policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SECRET_KEY_BASE="$(openssl rand -hex 64)"
+          export STUDIO_PASSWORD="$(openssl rand -hex 32)"
+          export PHX_SERVER=true
+          mix phx.server > "$RUNNER_TEMP/studio-origin.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          python3 test/websocket_origin_smoke.py
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
