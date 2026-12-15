@@ -1,0 +1,43 @@
+# Training Studio — post-workshop Linux consolidation
+
+Status: work in progress. This document is the acceptance checklist for the next candidate, not a release certification. Target: a stable Linux amd64 desktop candidate (Ubuntu 24.04 / WSL2), with no expansion into unrelated features.
+
+## Observed workshop evidence
+
+- Ubuntu/WSL2 installation and Chrome at localhost:4001 worked. Desktop LiveView clicks failed in the tested package; the main branch contains a loopback-origin fix, not yet validated in that installed desktop build.
+- SSH login through a manually authenticated OpenSSH control master worked. Non-interactive authentication is not automatically provisioned; host identity must stay verified.
+- A Slurm GPU smoke job completed, and a separate single-H100 JAX smoke ran ten steps with loss decreasing from 1.00128794 to 0.99426651 (JAX 0.4.30, CUDA 12.6 module, Python 3.9). This is not a CapibaraGPT training or checkpoint validation.
+- A clean source checkout was transferred and the remote commit matched the local one. This was a manual transfer, not Studio transfer validation.
+- The module Python 3.11.5-gcc requires MKL and HDF5; the attempted environment was not yet created. ColabFold lacked Flax, Optax and Orbax.
+- The workshop reservation expired; an accepted or completed job does not prove future permission or allocation. Do not retain or publish workshop credentials, private paths or account identifiers.
+
+## Implementation and acceptance gates
+
+### 1. Read-only HPC environment discovery
+- [x] Include MKL and HDF5 in the existing filtered module inventory.
+- [ ] Inspect selected modules' declared prerequisites and conflicts (e.g. Lmod module show); bound responses, validate identifiers, avoid interpolating shell commands, redact sensitive paths/diagnostics and never execute returned modulefile text locally.
+- [ ] Preview the dependency order, detect cycles/missing dependencies/conflicts and distinguish discovery from runtime validation. Require operator approval for environment creation or modification.
+- [ ] Support pinned Python/JAX/CUDA dependencies, offline wheelhouse or approved container, and a provenance manifest. Validate installed versions, imports, GPU placement and an optimizer step in an authorized compute job. No install or GPU dispatch on discovery.
+- [ ] Expose errors and remote connectivity status through the existing Infrastructure panel without changing a profile implicitly.
+
+### 2. Managed transfers
+Reuse the existing managed datasets pipeline and the [transfer roadmap](training-hpc-transfer-roadmap.md).
+- [ ] Verify login and transfer aliases separately with strict host-key checking, approved roots and quota evidence.
+- [ ] Add explicit upload/download for pinned source, datasets, runtime packages and completed checkpoints; use native input selection where supported.
+- [ ] Integrate queue, progress, cancellation/reconciliation and checksum receipts. Stage before publication; reject traversal, symlink escapes, overwrite and unapproved roots. No automatic retries of ambiguous operations.
+- [ ] Exercise interruption, quota exhaustion, hash mismatch and offline behavior.
+
+### 3. Slurm lifecycle
+- [ ] Verify existing draft/submit, status, cancel, accounting and logs end to end using the same controller and SQLite authority.
+- [ ] Distinguish pending, running, completed, failed, unavailable and unknown outcomes; handle expired reservations without silent fallback or duplicate jobs.
+- [ ] Verify account/QoS/partition/runtime and budget separately, require explicit submit/cancel approval, and display bounded logs without secrets.
+- [ ] With renewed authorized HPC access, run a small one-GPU CapibaraGPT v3 smoke with synthetic data, finite loss, checkpoint and restore evidence. Otherwise mark live validation blocked rather than simulating success.
+
+### 4. Desktop and packaging
+- [ ] Validate actual Tauri window and Phoenix LiveView upgrade on both explicit loopback hosts; confirm clicking performs intended actions. Reject unexpected origins and retain authentication.
+- [ ] Verify startup/shutdown, Secret Service, Chrome fallback and state persistence across an upgrade; never put tokens in logs or package artifacts.
+- [ ] Run Python targeted and full HPC tests, mutation/safety tests, Phoenix integration, desktop build and Linux package CI. Build a fresh deb, verify checksum, install and smoke-test on Ubuntu/WSL2.
+- [ ] Do not tag, merge or label production-ready until tests and manual acceptance are reviewed. Keep Windows/macOS packaging and additional feature work out of this PR.
+
+## Exit criteria
+Every check has evidence or an explicit blockade. A candidate package is reproducible and usable locally even when HPC is unavailable. Actual HPC submission, training and transfers are never declared validated solely from mocked tests or workshop observations. No secrets in code, fixtures, PR or artifacts.

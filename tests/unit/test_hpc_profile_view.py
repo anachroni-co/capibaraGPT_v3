@@ -105,3 +105,25 @@ def test_software_inventory_bounded():
     v, transport = setup()
     transport.run.return_value = "x" * 262145
     assert v.software()["status"] == "unavailable"
+
+
+def test_software_inventory_includes_python_module_prerequisites():
+    v, transport = setup()
+    transport.run.return_value = """mkl/2025.2 (D) hdf5/1.14.1-2 (D)
+hdf5/1.14.1-2-gcc hdf5/1.14.1-2 mkl/2025.2
+python/3.11.5-gcc cuda/12.6
+hdf5view/3.3.3 other/1.0 /private/location"""
+    result = v.software()
+    assert result["status"] == "passed"
+    assert result["modules"]["mkl"] == ["mkl/2025.2"]
+    assert result["modules"]["hdf5"] == ["hdf5/1.14.1-2", "hdf5/1.14.1-2-gcc"]
+    assert result["modules"]["python"] == ["python/3.11.5-gcc"]
+    assert "hdf5view" not in result["modules"]
+    assert "other" not in result["modules"]
+    assert "/private/location" not in str(result)
+    assert not result["runtime_verified"]
+    assert not result["profile_modified"]
+    assert not result["submission_authorized"]
+    transport.run.assert_called_once_with(
+        ["bash", "-lc", "LC_ALL=C TERM=dumb module -t avail 2>&1"]
+    )

@@ -31,7 +31,8 @@ def parse_associations(raw,user):
 
 
 _SOFTWARE_FAMILIES = {"cuda", "cudnn", "nccl", "python", "anaconda", "miniforge",
-                      "singularity", "apptainer", "jax", "colabfold", "nvidia-hpc-sdk", "openmpi", "ucx"}
+                      "singularity", "apptainer", "jax", "colabfold", "nvidia-hpc-sdk", "openmpi", "ucx",
+                      "mkl", "hdf5"}
 _MODULE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]*(?:/[A-Za-z0-9][A-Za-z0-9_.+-]*)+")
 
 
