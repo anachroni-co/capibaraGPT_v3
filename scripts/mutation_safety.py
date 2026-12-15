@@ -3,6 +3,7 @@
 Only assertion/test failures count as killed; collection failures and timeouts
 are infrastructure errors. Never mutate the working tree or run remote jobs.
 """
+import argparse
 import json
 import os
 from pathlib import Path
@@ -85,7 +86,7 @@ MUTANTS = [
      "tests/unit/test_hpc_dataset_cleanup.py"),
     ("cpu-uncertain-block", "services/training/cpu_queue.py",
      "SELECT 1 FROM cpu_tasks WHERE state IN ('RUNNING','UNCERTAIN')", "SELECT 1 FROM cpu_tasks WHERE state='RUNNING'",
-     "tests/unit/test_hpc_cpu_queue.py"),
+     "tests/unit/test_hpc_cpu_queue.py::test_failure_blocks_reexecution"),
     ("offline-transport-guard", "services/training/connectivity.py",
      "if not self.enabled():", "if False:",
      "tests/unit/test_hpc_connectivity.py"),
@@ -112,30 +113,38 @@ def run_tests(root, test, report):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mutant", action="append", choices=[m[0] for m in MUTANTS],
+                        help="Run selected named mutants; default runs all")
+    args = parser.parse_args()
+    selected = [m for m in MUTANTS if not args.mutant or m[0] in args.mutant]
     results = []
     with tempfile.TemporaryDirectory(prefix="capibara-mutation-") as tmp:
         tmp = Path(tmp)
         work = tmp/"source"
         # CI checkout only; ignore caches, VCS and local credentials.
         work.mkdir()
-        for directory in ("services","training","tests"):
+        for directory in ("services","training","tests","config"):
             shutil.copytree(ROOT/directory,work/directory,
                             ignore=shutil.ignore_patterns("__pycache__",".pytest_cache",".git",".env*"))
-        for name,path,old,new,test in MUTANTS:
+        for name,path,old,new,test in selected:
             source = work/path
             original = source.read_text()
             report = tmp/"junit.xml"
             report.unlink(missing_ok=True)
             try:
                 baseline = run_tests(work,test,report)
-                if baseline != "passed" or original.count(old) != 1:
+                matches = original.count(old)
+                if baseline != "passed" or matches != 1:
+                    print(f"{name}: baseline={baseline}, anchor_matches={matches}, test={test}", flush=True)
                     status = "error"
                 else:
                     source.write_text(original.replace(old,new,1))
                     report.unlink(missing_ok=True)
                     result = run_tests(work,test,report)
                     status = {"failed":"killed","passed":"survived","error":"error"}[result]
-            except (subprocess.TimeoutExpired,ET.ParseError):
+            except (subprocess.TimeoutExpired,ET.ParseError) as exc:
+                print(f"{name}: {type(exc).__name__}", flush=True)
                 status = "error"
             finally:
                 source.write_text(original)

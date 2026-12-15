@@ -15,4 +15,6 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install pytest numpy sentencepiece==0.2.1 -r requirements-training-api.txt
+      - name: Validate CPU queue baseline including native vocabulary contract
+        run: python -m pytest -q tests/unit/test_hpc_cpu_queue.py
       - run: python scripts/mutation_safety.py

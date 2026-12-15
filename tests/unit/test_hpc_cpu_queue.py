@@ -40,8 +40,17 @@ def test_failure_blocks_reexecution(tmp_path):
         with pytest.raises(RuntimeError):
             q.run_one()
     assert q.list()[0]["state"]=="UNCERTAIN"
-    with pytest.raises(ValueError):
-        q.run_one()
+    # A different valid queued task must also remain blocked. Assert that
+    # the guard, not a later processing error, is responsible.
+    second=q.enqueue(["doc"],"model",101)["id"]
+    with patch("services.training.cpu_queue.prepare_text",return_value={"sha256":"b"*64}) as normal,patch("services.training.cpu_queue.prepare_shards",return_value={"sha256":"c"*64}) as encode:
+        with pytest.raises(ValueError,match="CPU operation requires reconciliation"):
+            q.run_one()
+        normal.assert_not_called()
+        encode.assert_not_called()
+    states={row["id"]:row["state"] for row in q.list()}
+    assert states[second]=="QUEUED"
+    assert set(states.values())=={"QUEUED","UNCERTAIN"}
 
 
 def test_changed_input_creates_distinct_request(tmp_path):
