@@ -18,7 +18,11 @@ class ClusterConfig:
     memory_gb: int
     total_gpu_minutes: int | None = None
 
+    reservation: str | None = None
+
     def __post_init__(self):
+        if self.reservation is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", self.reservation):
+            raise ValueError("Invalid reservation identifier")
         for value in (self.account, self.partition, self.qos):
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value):
                 raise ValueError("Explicit site allocation identifiers required")

@@ -46,7 +46,7 @@ def main():
         queues["cpu_tasks"]=cpu
     policy=Connectivity(catalog.path)
     if cfg.get("managed_dataset_root") and policy.enabled():
-        lifecycle=DatasetLifecycle(catalog,DatasetTransfer(catalog,GuardedTransport(SSHClient(cfg["ssh_alias"]),policy),cfg["managed_dataset_root"]))
+        lifecycle=DatasetLifecycle(catalog,DatasetTransfer(catalog,GuardedTransport(SSHClient(cfg.get("transfer_ssh_alias",cfg["ssh_alias"])),policy),cfg["managed_dataset_root"]))
         queues["dataset_tasks"]=DatasetQueue(lifecycle)
     # A specific, persisted recovery authorization is the only exception
     # to the ordinary unresolved-queue block.

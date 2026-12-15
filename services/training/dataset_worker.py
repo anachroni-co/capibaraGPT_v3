@@ -24,7 +24,7 @@ def main():
     args=parser.parse_args()
     cfg=json.loads(Path(os.environ["CAPIBARA_TRAINING_PROFILE"]).read_text())
     _,_,_,catalog=configured_database(cfg)
-    lifecycle=DatasetLifecycle(catalog,DatasetTransfer(catalog,GuardedTransport(SSHClient(cfg["ssh_alias"]),Connectivity(catalog.path)),cfg["managed_dataset_root"]))
+    lifecycle=DatasetLifecycle(catalog,DatasetTransfer(catalog,GuardedTransport(SSHClient(cfg.get("transfer_ssh_alias",cfg["ssh_alias"])),Connectivity(catalog.path)),cfg["managed_dataset_root"]))
     if args.preview_cleanup is not None or args.cleanup is not None:
         cleanup=DatasetCleanup(lifecycle,cfg['local_shard_root'])
         result=cleanup.preview(args.preview_cleanup) if args.preview_cleanup is not None else cleanup.cleanup(args.cleanup,confirmed=args.confirm_cleanup)

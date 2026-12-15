@@ -68,6 +68,8 @@ class MareNostrumProvider:
                 "--error", f"{root}/%j.err", "--export",
                 exports.replace("NONE,", "", 1),
                 f"{p.repository}/scripts/slurm/train_marenostrum5.sh"]
+        if p.reservation is not None:
+            args[0:0] = ["--reservation", p.reservation]
         return self.slurm.submit(args)
 
     def submit_recovery(self, experiment_id, checkpoint_step):

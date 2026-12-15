@@ -35,7 +35,7 @@ def app_factory():
     managed = None
     lifecycle = None
     if cfg.get('managed_dataset_root'):
-        lifecycle = DatasetLifecycle(catalog, DatasetTransfer(catalog,transport,cfg['managed_dataset_root']))
+        lifecycle = DatasetLifecycle(catalog, DatasetTransfer(catalog,GuardedTransport(SSHClient(cfg.get('transfer_ssh_alias',cfg['ssh_alias'])),connectivity),cfg['managed_dataset_root']))
         managed = ManagedDatasets(catalog,cfg['managed_dataset_root'])
     outbox=SyncOutbox(store.path)
     publication=PublicationService(outbox,connectivity) if cfg.get('github_registry_enabled') is True else None
