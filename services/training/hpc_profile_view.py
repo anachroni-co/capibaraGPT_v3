@@ -1,6 +1,7 @@
 """Read-only deployment profile and bounded remote preflight."""
 from dataclasses import asdict
 import re
+import subprocess
 
 _IDENTIFIER=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
 
@@ -27,6 +28,26 @@ def parse_associations(raw,user):
         if len(rows)>500:
             raise ValueError('Too many associations')
     return rows
+
+
+_SOFTWARE_FAMILIES = {"cuda", "cudnn", "nccl", "python", "anaconda", "miniforge",
+                      "singularity", "apptainer", "jax", "colabfold", "nvidia-hpc-sdk", "openmpi", "ucx"}
+_MODULE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]*(?:/[A-Za-z0-9][A-Za-z0-9_.+-]*)+")
+
+
+def parse_software_modules(raw):
+    if len(raw) > 262144:
+        raise ValueError("Module response too large")
+    modules = {}
+    for token in raw.split():
+        if not _MODULE.fullmatch(token):
+            continue
+        family = token.split("/", 1)[0].lower()
+        if family in _SOFTWARE_FAMILIES:
+            modules.setdefault(family, set()).add(token)
+    if sum(map(len, modules.values())) > 500:
+        raise ValueError("Too many modules")
+    return {family: sorted(names) for family, names in sorted(modules.items())}
 
 
 class HPCProfileView:
@@ -59,6 +80,24 @@ class HPCProfileView:
         return {"checks":results,"ready_for_review":all(r["status"]=="passed" for r in results),
                 "submission_authorized":False,"account_qos_verified":False,
                 "dataset_contents_verified":False}
+
+    def software(self):
+        """Inventory only: no module load, installation or compute allocation."""
+        result = {"status": "unavailable", "modules": {}, "runtime_verified": False,
+                  "profile_modified": False, "submission_authorized": False}
+        try:
+            # Lmod and Environment Modules commonly emit inventory on stderr.
+            raw = self.transport.run(["bash", "-lc",
+                "LC_ALL=C TERM=dumb module -t avail 2>&1"])
+            result["modules"] = parse_software_modules(raw)
+            result["status"] = "passed" if result["modules"] else "no_matching_modules"
+        except subprocess.TimeoutExpired:
+            result["reason"] = "ssh_timeout"
+        except subprocess.CalledProcessError:
+            result["reason"] = "remote_command_failed"
+        except Exception:
+            result["reason"] = "inventory_unavailable"
+        return result
 
     def discover(self):
         """Read scheduler association evidence; never infer allocation permission."""

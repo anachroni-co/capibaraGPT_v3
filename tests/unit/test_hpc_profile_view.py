@@ -71,3 +71,37 @@ def test_discovery_malformed_associations_fail_closed():
     assert result["checks"]["associations"]=="unavailable"
     assert result["associations"]==[]
     assert result["visible_partitions"]==["acc"]
+
+
+def test_software_inventory_filters_and_groups():
+    v, transport = setup()
+    transport.run.return_value = """load bsc/1.0 (PATH, MANPATH)
+cuda/12.2 (D) cuda/12.8 cuda/13.2
+python/3.12.1 python/3.11.5-gcc
+nccl/2.24.3-1 cudnn/9.10.0-cuda12
+singularity/4.1.5 colabfold/1.5.5-conda_jax0.4.30
+unrelated/1.0 cuda/12.2 /private/location"""
+    result = v.software()
+    assert result["status"] == "passed"
+    assert result["modules"]["cuda"] == ["cuda/12.2", "cuda/12.8", "cuda/13.2"]
+    assert result["modules"]["colabfold"] == ["colabfold/1.5.5-conda_jax0.4.30"]
+    assert "unrelated" not in result["modules"]
+    assert "/private/location" not in str(result)
+    assert not result["runtime_verified"] and not result["submission_authorized"]
+    transport.run.assert_called_once_with(["bash", "-lc", "LC_ALL=C TERM=dumb module -t avail 2>&1"])
+
+
+def test_software_inventory_timeout_redacted():
+    import subprocess
+    v, transport = setup()
+    transport.run.side_effect = subprocess.TimeoutExpired("private", 30)
+    result = v.software()
+    assert result["reason"] == "ssh_timeout"
+    assert result["modules"] == {}
+    assert "private" not in str(result)
+
+
+def test_software_inventory_bounded():
+    v, transport = setup()
+    transport.run.return_value = "x" * 262145
+    assert v.software()["status"] == "unavailable"
