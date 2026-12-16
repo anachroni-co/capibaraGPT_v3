@@ -14,6 +14,8 @@ on:
       - 'scripts/checkpoint_integrity_mutations.py'
       - 'tests/evolution/**'
       - 'tests/evolution_evidence/**'
+      - 'tests/evolution_registry/**'
+      - 'scripts/evolution_registry_mutations.py'
       - 'scripts/evolution_evidence_mutations.py'
       - 'scripts/evolution_mutations.py'
       - '.github/workflows/checkpoint-evolution.yml'
@@ -32,6 +34,8 @@ on:
       - 'scripts/checkpoint_integrity_mutations.py'
       - 'tests/evolution/**'
       - 'tests/evolution_evidence/**'
+      - 'tests/evolution_registry/**'
+      - 'scripts/evolution_registry_mutations.py'
       - 'scripts/evolution_evidence_mutations.py'
       - 'scripts/evolution_mutations.py'
       - '.github/workflows/checkpoint-evolution.yml'
@@ -77,3 +81,8 @@ jobs:
         run: python3 -m unittest discover -s tests/evolution_evidence -v
       - name: Runtime evidence mutations
         run: python3 scripts/evolution_evidence_mutations.py
+
+      - name: Evolution registry tests
+        run: python3 -m unittest discover -s tests/evolution_registry -v
+      - name: Evolution registry mutations
+        run: python3 scripts/evolution_registry_mutations.py
