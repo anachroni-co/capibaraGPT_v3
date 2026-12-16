@@ -27,6 +27,14 @@ class EvidenceJournal:
         e.require(row is not None, "Request not registered")
         job, spec, node = map(json.loads, row)
         e.require(job == bundle["request"], "Stored request mismatch")
+        # Dispatch-managed requests must use their persisted scheduler receipt.
+        # Older manually imported evidence remains supported only if no dispatch exists.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evolution_dispatches'").fetchone():
+            receipt = db.execute("SELECT state,target,job_id FROM evolution_dispatches WHERE request_id=?",
+                                 (request_id,)).fetchone()
+            if receipt is not None:
+                e.require(receipt == ("SUBMITTED", job["target"], bundle["report"]["job_id"]),
+                          "Evaluation receipt not confirmed for this request")
         # Structural validation only; this does not approve the bundle.
         verify_bundle(node, spec, bundle, {e.digest(bundle)})
         return request_id, spec

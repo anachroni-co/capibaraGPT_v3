@@ -3,6 +3,16 @@ on:
   pull_request:
     paths:
       - 'services/training/evolution*.py'
+      - 'services/training/connectivity.py'
+      - 'services/training/budget_view.py'
+      - 'training/hpc/experiment_registry.py'
+      - 'training/hpc/compute_router.py'
+      - 'training/hpc/compute_provider.py'
+      - 'training/hpc/cluster_config.py'
+      - 'training/hpc/providers/google_tpu.py'
+      - 'training/hpc/remote/slurm_client.py'
+      - 'tests/evolution_dispatch/**'
+      - 'scripts/evolution_dispatch_mutations.py'
       - 'services/training/api.py'
       - 'services/training/app.py'
       - 'services/training/authentication.py'
@@ -45,6 +55,16 @@ on:
     branches: [main, feat/checkpoint-evolution-engine, feat/checkpoint-evolution-runtime]
     paths:
       - 'services/training/evolution*.py'
+      - 'services/training/connectivity.py'
+      - 'services/training/budget_view.py'
+      - 'training/hpc/experiment_registry.py'
+      - 'training/hpc/compute_router.py'
+      - 'training/hpc/compute_provider.py'
+      - 'training/hpc/cluster_config.py'
+      - 'training/hpc/providers/google_tpu.py'
+      - 'training/hpc/remote/slurm_client.py'
+      - 'tests/evolution_dispatch/**'
+      - 'scripts/evolution_dispatch_mutations.py'
       - 'services/training/api.py'
       - 'services/training/app.py'
       - 'services/training/authentication.py'
@@ -178,3 +198,8 @@ jobs:
         run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_monitor -v'
       - name: Monitor boundary mutations
         run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_monitor_mutations.py'
+
+      - name: Delegated evaluation authorization and reservation tests
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_dispatch -v'
+      - name: Delegated evaluation boundary mutations
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_dispatch_mutations.py'

@@ -55,7 +55,8 @@ class ExperimentRegistry:
             return self.record_in_transaction(db, experiment_id, ident)
 
     def record_in_transaction(self, db, experiment_id, ident):
-        if db.execute("SELECT 1 FROM recovery_receipts WHERE job_id=?", (ident,)).fetchone():
+        if (db.execute("SELECT 1 FROM recovery_receipts WHERE job_id=?", (ident,)).fetchone()
+                or self._evaluation_owns(db, ident)):
             raise ValueError("Scheduler job already registered")
         cursor = db.execute("UPDATE submissions SET state='SUBMITTED', job_id=? "
                             "WHERE experiment_id=? AND state='SUBMITTING'", (ident, experiment_id))
@@ -89,8 +90,26 @@ class ExperimentRegistry:
         return row[0]
 
     @staticmethod
-    def _used(db):
-        return sum(db.execute(f"SELECT COALESCE(SUM(gpu_minutes),0) FROM {table}").fetchone()[0]
+    def _has_evaluations(db):
+        return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evolution_dispatches'").fetchone() is not None
+
+    @classmethod
+    def _evaluation_owns(cls, db, ident):
+        return cls._has_evaluations(db) and db.execute(
+            "SELECT 1 FROM evolution_dispatches WHERE target='marenostrum5' AND job_id=?", (ident,)).fetchone() is not None
+
+    @classmethod
+    def _evaluation_used(cls, db, pending=False):
+        if not cls._has_evaluations(db):
+            return 0
+        query = "SELECT COALESCE(SUM(accelerator_minutes),0) FROM evolution_dispatches WHERE target='marenostrum5'"
+        if pending:
+            query += " AND state='SUBMITTING'"
+        return db.execute(query).fetchone()[0]
+
+    @classmethod
+    def _used(cls, db):
+        return cls._evaluation_used(db) + sum(db.execute(f"SELECT COALESCE(SUM(gpu_minutes),0) FROM {table}").fetchone()[0]
                    for table in ("reservations", "recovery_reservations"))
 
     def reserve_recovery(self, plan, budget):
@@ -143,7 +162,8 @@ class ExperimentRegistry:
         if not db.execute("SELECT 1 FROM recovery_reservations WHERE experiment_id=? AND attempt=?",
                           (experiment_id, attempt)).fetchone():
             raise ValueError("Missing recovery reservation")
-        if db.execute("SELECT 1 FROM submissions WHERE job_id=?", (ident,)).fetchone():
+        if (db.execute("SELECT 1 FROM submissions WHERE job_id=?", (ident,)).fetchone()
+                or self._evaluation_owns(db, ident)):
             raise ValueError("Scheduler job already registered")
         db.execute("INSERT INTO recovery_receipts VALUES (?,?,?)", (experiment_id, attempt, ident))
         db.execute("INSERT INTO submission_events(experiment_id,event,job_id) VALUES (?, 'RECOVERY_CONFIRMED', ?)",

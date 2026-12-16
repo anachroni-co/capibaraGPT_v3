@@ -326,3 +326,72 @@ the real API through LiveView. The pure state mutation runner tests selection,
 protocol isolation, response scope, authorization flags and polling cadence.
 The runtime image is version-tagged, not digest-pinned; reproducible dependency
 locking and real accelerator validation remain separate deployment gates.
+
+## Phase 4.4a — delegated evaluation authorization and reservation
+
+This phase establishes the trusted local dispatch boundary. It does **not**
+install or enable an actual MN5 evaluator or allocate a Cloud TPU. The existing
+MareNostrum provider submits training/recovery jobs only. Google TPU preflight
+still reports allocation readiness separately from runtime readiness and has
+dispatch disabled. Neither is silently repurposed as an evaluator.
+
+`EvaluationDispatch` composes the existing SQLite EvolutionRegistry,
+ArtifactCatalog, Connectivity, ExperimentRegistry, compute router,
+ClusterConfig and TPUProfile. Its adapter protocol deliberately separates
+read-only `inspect(plan)` and one-shot `submit(plan)`. No new HTTP endpoint,
+daemon, GitHub secret, credential, accelerator dependency or automatic
+scheduler call is installed. A deployment must inject a **trusted**
+target-specific EvaluationAdapter; an unconfigured target fails closed.
+
+1. `preview(request_id)` revalidates the stored checkpoint, snapshot, canonical
+   request and protocol identities. Phase 4.4a permits only full-state
+   checkpoints with nonempty catalogued physical artifacts. GPFS is required
+   for MN5 and GCS for TPU; no implicit copying, fallback or ownership change.
+   MN5 uses the existing four-GPUs-per-node policy and allocation limits. TPU
+   must match the explicitly configured full device count. The immutable
+   plan is canonical JSON with exact artifact locator, checkpoint identity,
+   request, protocol and deployment profile digest. It is internal,
+   not an API projection or authorization token.
+2. The adapter's read-only inspect must independently verify actual staged
+   artifact, benchmark, evaluator, runtime/hardware and allocation identities
+   before returning a capability bound to the exact plan digest. The existing
+   router verifies `Task.LARGE_EVAL` for the protocol's benchmark digest and
+   the explicitly selected target. A matching digest is not a cryptographic
+   attestation by itself: the adapter is trusted deployment code. Preview
+   requires enabled connectivity and never reserves or submits.
+3. `dispatch(request_id, expected_plan_digest, actor=..., reason=...)`
+   requires an explicit reviewed digest and operator attribution. It repeats
+   preflight, compares the full plan, then revalidates the local plan and
+   connectivity in a single BEGIN IMMEDIATE transaction. A request can be
+   claimed only once; an existing evidence bundle or unresolved same-target
+   claim prevents re-execution. A new protocol/request identity is necessary
+   for a new independent evaluation.
+4. The durable `evolution_dispatches` row records the plan, requested
+   accelerator-minutes, actor, reason, timestamps and SUBMITTING state **before**
+   invoking submit. MN5 reservations are included in the existing training and
+   recovery cumulative GPU budget, so neither training nor evaluation can
+   double-spend it. BudgetView reports the evaluation share separately;
+   its total includes both. TPU chip-minutes have a separate cumulative
+   ceiling (the full configured device count multiplied by minutes).
+   Reservations are conservative commitments, not measured consumption.
+5. The trusted adapter returns a target-matching JobRef; MN5 requires a numeric
+   SLURM job ID and cannot reuse a training/recovery receipt. A receipt is
+   recorded as SUBMITTED, never COMPLETED. Uncertain transport or receipt
+   persistence leaves SUBMITTING and the full reservation; no retry or release
+   is implemented until explicit reconciliation is designed. Local status only
+   projects the reservation and acknowledgement, not actual scheduler health.
+6. EvidenceJournal still requires independent operator approval. If a
+   request has a dispatch record, receiving, approving or re-reading its
+   bundle requires a confirmed receipt with the exact report job ID and
+   target. Existing pre-dispatch manually reviewed evidence retains its
+   previous semantics. The receipt is not proof of completion or verified
+   accuracy, and the engine never approves or promotes from dispatch alone.
+
+The CPU workflow runs dispatch unit tests and targeted safety mutations with
+injected fake adapters and real SQLite (including concurrent claims, shared
+budget, offline policy, TPU isolation, uncertainty and evidence binding).
+It requires no private runner, Marketplace action or scheduler credentials.
+Next gates: a real read-only MN5 evaluator preflight and deterministic runner,
+scheduler reconciliation/completion and bounded result retrieval, actual
+independent benchmark/restore evidence, followed by a TPU-specific runner
+and hardware verification. No production dispatch until these gates pass.
