@@ -19,3 +19,13 @@ def test_unresolved_cross_queue(tmp_path):
     assert result["dispatch_blocked"] is True
     assert result["queues"]["cpu"]["unresolved"]==[{"id":2,"state":"UNCERTAIN"}]
     assert result["queues"]["dataset"]["counts"]["RUNNING"]==1
+
+
+def test_runtime_task_uncertainty_visible(tmp_path):
+    p=tmp_path/"db"
+    with sqlite3.connect(p) as db:
+        db.execute("CREATE TABLE runtime_tasks(id INTEGER,state TEXT)")
+        db.execute("INSERT INTO runtime_tasks VALUES (5,'UNCERTAIN')")
+    result=worker_status(p)
+    assert result["dispatch_blocked"]
+    assert result["queues"]["runtime"]["unresolved"]==[{"id":5,"state":"UNCERTAIN"}]

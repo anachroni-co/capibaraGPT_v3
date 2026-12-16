@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, runtime_wheelhouses: nil, source_revisions: nil, runtime_transfers: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
     {:ok, if(connected?(socket), do: socket |> refresh() |> load_connectivity(), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -21,7 +21,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   end
 
   defp change_connectivity(socket, enabled) do
-    socket = socket |> invalidate_remote() |> assign(connectivity_confirm: false, polling: false, hpc_preflight: nil, hpc_discovery: nil, hpc_software: nil, status: nil)
+    socket = socket |> invalidate_remote() |> assign(connectivity_confirm: false, polling: false, hpc_preflight: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, status: nil)
     case ApiClient.request(:post, "/connectivity", %{remote_enabled: enabled}) do
       {:ok, %{"remote_enabled" => ^enabled} = result} ->
         assign(socket, connectivity: result, connectivity_error: nil)
@@ -118,6 +118,18 @@ defmodule TrainingStudioWeb.DashboardLive do
   defp apply_remote(socket, :hpc_software, {:ok, {:ok, result}}) when is_map(result),
     do: assign(socket, hpc_software: result, hpc_error: nil)
   defp apply_remote(socket, :hpc_software, _), do: assign(socket, hpc_software: nil, hpc_error: "Inventario de software no disponible")
+  defp apply_remote(socket, :hpc_module_details, {:ok, {:ok, result}}) when is_map(result),
+    do: assign(socket, hpc_module_details: result, hpc_error: nil)
+  defp apply_remote(socket, :hpc_module_details, _), do: assign(socket, hpc_module_details: nil, hpc_error: "Metadatos de módulo no disponibles")
+  defp apply_remote(socket, :hpc_module_preview, {:ok, {:ok, result}}) when is_map(result),
+    do: assign(socket, hpc_module_preview: result, hpc_error: nil)
+  defp apply_remote(socket, :hpc_module_preview, _), do: assign(socket, hpc_module_preview: nil, hpc_error: "Vista previa no disponible")
+  defp apply_remote(socket, :hpc_transfer_diagnostics, {:ok, {:ok, result}}) when is_map(result),
+    do: assign(socket, hpc_transfer_diagnostics: result, hpc_error: nil)
+  defp apply_remote(socket, :hpc_transfer_diagnostics, _), do: assign(socket, hpc_transfer_diagnostics: nil, hpc_error: "Diagnóstico de transferencia no disponible")
+  defp apply_remote(socket, :hpc_runtime_inventory, {:ok, {:ok, result}}) when is_map(result),
+    do: assign(socket, hpc_runtime_inventory: result, hpc_error: nil)
+  defp apply_remote(socket, :hpc_runtime_inventory, _), do: assign(socket, hpc_runtime_inventory: nil, hpc_error: "Inventario del runtime no disponible")
   defp apply_remote(socket, :hpc_preflight, {:ok, {:ok, result}}) when is_map(result),
     do: assign(socket, hpc_preflight: result, hpc_error: nil)
   defp apply_remote(socket, :hpc_preflight, _), do: assign(socket, hpc_preflight: nil, hpc_error: "Diagnóstico no disponible")
@@ -182,8 +194,89 @@ defmodule TrainingStudioWeb.DashboardLive do
     if socket.assigns.remote_task || !(socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"]) do
       {:noreply, socket}
     else
-      {:noreply, socket |> assign(hpc_software: nil, hpc_error: nil)
+      {:noreply, socket |> assign(hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_error: nil)
         |> start_remote(:hpc_software, :post, "/hpc/software")}
+    end
+  end
+  def handle_event("hpc_module_details", %{"module" => name}, socket) do
+    versions = ((socket.assigns.hpc_software || %{})["modules"] || %{}) |> Map.values() |> List.flatten()
+    if socket.assigns.remote_task || !(socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"]) || name not in versions do
+      {:noreply, socket}
+    else
+      {:noreply, socket |> assign(hpc_module_details: nil, hpc_error: nil)
+        |> start_remote(:hpc_module_details, :post, "/hpc/module-details", %{module: name})}
+    end
+  end
+  def handle_event("hpc_module_details", _, socket), do: {:noreply, socket}
+  def handle_event("hpc_module_preview", params, socket) do
+    names = params["modules"] || []
+    versions = ((socket.assigns.hpc_software || %{})["modules"] || %{}) |> Map.values() |> List.flatten()
+    cond do
+      socket.assigns.remote_task || !(socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"]) ->
+        {:noreply, socket}
+      !is_list(names) || length(names) not in 1..8 || Enum.uniq(names) != names || !Enum.all?(names, &(&1 in versions)) ->
+        {:noreply, assign(socket, hpc_module_preview: nil, hpc_error: "Selecciona entre uno y ocho módulos distintos")}
+      true ->
+        {:noreply, socket |> assign(hpc_module_preview: nil, hpc_error: nil)
+          |> start_remote(:hpc_module_preview, :post, "/hpc/module-preview", %{modules: names})}
+    end
+  end
+  def handle_event("hpc_transfer_diagnostics", _, socket) do
+    if socket.assigns.remote_task || !(socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"]) do
+      {:noreply, socket}
+    else
+      {:noreply, socket |> assign(hpc_transfer_diagnostics: nil, hpc_error: nil)
+        |> start_remote(:hpc_transfer_diagnostics, :post, "/hpc/transfer-diagnostics")}
+    end
+  end
+  def handle_event("runtime_wheelhouses", _, socket) do
+    case ApiClient.request(:get, "/runtime/wheelhouses") do
+      {:ok, result} -> {:noreply, assign(socket, runtime_wheelhouses: result, hpc_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, runtime_wheelhouses: nil, hpc_error: e)}
+    end
+  end
+  def handle_event("source_revisions", _, socket) do
+    case ApiClient.request(:get, "/source/revisions") do
+      {:ok, result} -> {:noreply, assign(socket, source_revisions: result, hpc_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, source_revisions: nil, hpc_error: e)}
+    end
+  end
+  def handle_event("runtime_transfers", _, socket) do
+    case ApiClient.request(:get, "/runtime/transfers") do
+      {:ok, result} -> {:noreply, assign(socket, runtime_transfers: result, hpc_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, runtime_transfers: nil, hpc_error: e)}
+    end
+  end
+  def handle_event("runtime_stage", %{"input_id" => id, "confirmed" => "yes", "quota_reviewed" => "yes"}, socket) do
+    rows = ((socket.assigns.runtime_wheelhouses || %{})["wheelhouses"] || []) ++ ((socket.assigns.source_revisions || %{})["sources"] || [])
+    if Enum.any?(rows, &(&1["id"] == id)) && socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"] do
+      case ApiClient.request(:post, "/runtime/transfers", %{input_id: id, confirmed: true, quota_reviewed: true}) do
+        {:ok, _} -> {:noreply, assign(socket, runtime_transfers: nil, notice: "Transferencia en cola; actualiza su estado", hpc_error: nil)}
+        {:error, e} -> {:noreply, assign(socket, hpc_error: e)}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+  def handle_event("runtime_stage", _, socket), do: {:noreply, assign(socket, hpc_error: "Confirma transferencia y revisión de cuota")}
+  def handle_event("runtime_verify", %{"task_id" => id, "remote_stopped" => "yes"}, socket) do
+    tasks = (socket.assigns.runtime_transfers || %{})["tasks"] || []
+    if Enum.any?(tasks, &(to_string(&1["id"]) == id && &1["state"] in ["RUNNING", "UNCERTAIN"])) && socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"] do
+      case ApiClient.request(:post, "/runtime/transfers/#{id}/verify", %{remote_stopped: true}) do
+        {:ok, _} -> {:noreply, assign(socket, runtime_transfers: nil, notice: "Verificación en cola sin reenvío", hpc_error: nil)}
+        {:error, e} -> {:noreply, assign(socket, hpc_error: e)}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+  def handle_event("runtime_verify", _, socket), do: {:noreply, assign(socket, hpc_error: "Confirma que el proceso remoto anterior terminó")}
+  def handle_event("hpc_runtime_inventory", _, socket) do
+    if socket.assigns.remote_task || !(socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"]) do
+      {:noreply, socket}
+    else
+      {:noreply, socket |> assign(hpc_runtime_inventory: nil, hpc_error: nil)
+        |> start_remote(:hpc_runtime_inventory, :post, "/hpc/runtime-inventory")}
     end
   end
   def handle_event("hpc_preflight", _, socket) do
@@ -553,10 +646,111 @@ defmodule TrainingStudioWeb.DashboardLive do
         <div :if={@hpc_software}>
           <h3>Software disponible en el clúster</h3>
           <p>Estado: <%= @hpc_software["status"] %> <%= @hpc_software["reason"] || "" %></p>
+          <form id="module-preview-form" phx-submit="hpc_module_preview">
           <article :for={{family, versions} <- @hpc_software["modules"]}>
-            <strong><%= family %></strong> · <%= Enum.join(versions, ", ") %>
+            <strong><%= family %></strong>
+            <div :for={version <- versions}>
+              <label><input type="checkbox" name="modules[]" value={version} /> <%= version %></label>
+              <button type="button" phx-click="hpc_module_details" phx-value-module={version}
+                disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}>Ver requisitos</button>
+            </div>
           </article>
+          <button type="submit" disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}>Previsualizar orden de carga</button>
+          </form>
           <p>Inventario de solo lectura. No verifica compatibilidad, no carga módulos ni autoriza entrenamientos.</p>
+        </div>
+        <div :if={@hpc_module_details} id="hpc-module-details">
+          <h3>Requisitos: <%= @hpc_module_details["module"] %></h3>
+          <p>Estado: <%= @hpc_module_details["status"] %> <%= @hpc_module_details["reason"] || "" %></p>
+          <p>Prerrequisitos: <%= Enum.join(@hpc_module_details["prerequisites"], ", ") %></p>
+          <p>Dependencias: <%= Enum.join(@hpc_module_details["dependencies"], ", ") %></p>
+          <p>Conflictos: <%= Enum.join(@hpc_module_details["conflicts"], ", ") %></p>
+          <p>Familias: <%= Enum.join(@hpc_module_details["families"], ", ") %></p>
+          <p :if={@hpc_module_details["manual_review_required"]}>Declaraciones no resueltas; requiere revisión manual.</p>
+          <p>Metadatos observados; no verifican compatibilidad ni autorizan la carga de módulos.</p>
+        </div>
+        <div :if={@hpc_module_preview} id="hpc-module-preview">
+          <h3>Vista previa del entorno</h3>
+          <p>Estado: <%= @hpc_module_preview["status"] %> <%= @hpc_module_preview["reason"] || "" %></p>
+          <ol :if={@hpc_module_preview["order"] != []}>
+            <li :for={name <- @hpc_module_preview["order"]}><%= name %></li>
+          </ol>
+          <p :for={issue <- @hpc_module_preview["issues"]}><%= issue["kind"] %>: <%= issue["module"] %> <%= issue["related"] || "" %></p>
+          <p>No carga módulos, no valida el runtime ni autoriza entrenamientos.</p>
+        </div>
+        <button phx-click="hpc_runtime_inventory" disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}>Comprobar entorno Python/JAX</button>
+        <div :if={@hpc_runtime_inventory} id="hpc-runtime-inventory">
+          <h3>Entorno configurado · candidato CUDA 12</h3>
+          <p>Estado: <%= @hpc_runtime_inventory["status"] %> <%= @hpc_runtime_inventory["reason"] || "" %></p>
+          <p>Python: <%= @hpc_runtime_inventory["python"] || "No disponible" %> · objetivo 3.11</p>
+          <table :if={@hpc_runtime_inventory["packages"] != []}>
+            <thead><tr><th>Paquete</th><th>Objetivo</th><th>Detectado</th><th>Estado</th></tr></thead>
+            <tbody><tr :for={row <- @hpc_runtime_inventory["packages"]}>
+              <td><%= row["package"] %></td><td><%= row["expected"] %></td>
+              <td><%= row["observed"] || "No instalado" %></td><td><%= row["status"] %></td>
+            </tr></tbody>
+          </table>
+          <p>Inventario de metadatos: no importa JAX, no instala paquetes, no verifica GPU ni autoriza entrenamientos.</p>
+        </div>
+        <button phx-click="runtime_wheelhouses">Consultar wheelhouses autorizados</button>
+        <div :if={@runtime_wheelhouses} id="runtime-wheelhouses">
+          <h3>Paquetes del runtime</h3>
+          <p>En el menú nativo Runtime, selecciona una carpeta de wheels. Se registra su huella sin copiar archivos.</p>
+          <p :if={!@runtime_wheelhouses["enabled"]}>Selección local no disponible.</p>
+          <p :if={@runtime_wheelhouses["wheelhouses"] == []}>No hay wheelhouses autorizados.</p>
+          <article :for={item <- @runtime_wheelhouses["wheelhouses"]}>
+            <p>SHA-256: <%= item["manifest_sha256"] %></p>
+            <p><%= item["size_bytes"] %> bytes · Selección registrada</p>
+            <form phx-submit="runtime_stage" :if={@runtime_transfers && @runtime_transfers["target"]}>
+              <p>Destino: <%= @runtime_transfers["target"]["alias"] %> · <%= @runtime_transfers["target"]["root"] %> · límite <%= @runtime_transfers["target"]["max_bytes"] %> bytes</p>
+              <input type="hidden" name="input_id" value={item["id"]}/>
+              <label><input type="checkbox" name="quota_reviewed" value="yes" required/> He revisado la cuota remota y el espacio disponible.</label>
+              <label><input type="checkbox" name="confirmed" value="yes" required/> Autorizo la subida al destino de runtime configurado.</label>
+              <button type="submit" disabled={!(@connectivity && @connectivity["remote_enabled"])}>Poner subida en cola</button>
+            </form>
+          </article>
+        </div>
+        <button phx-click="source_revisions">Consultar revisiones Git autorizadas</button>
+        <div :if={@source_revisions} id="source-revisions">
+          <h3>Código fuente</h3>
+          <p>Selecciona un repositorio limpio en el menú nativo Runtime y código. Se fija el commit y se valida el archivo sin copiarlo de forma permanente. Revisa que los archivos versionados no contengan secretos.</p>
+          <p :if={@source_revisions["sources"] == []}>No hay revisiones Git autorizadas.</p>
+          <article :for={item <- @source_revisions["sources"]}>
+            <p>Commit: <%= item["commit"] %> · <%= item["size_bytes"] %> bytes</p>
+            <p>SHA-256 manifiesto: <%= item["manifest_sha256"] %></p>
+            <form phx-submit="runtime_stage" :if={@runtime_transfers && @runtime_transfers["source_target"]}>
+              <p>Destino: <%= @runtime_transfers["source_target"]["alias"] %> · <%= @runtime_transfers["source_target"]["root"] %> · límite <%= @runtime_transfers["source_target"]["max_bytes"] %> bytes</p>
+              <input type="hidden" name="input_id" value={item["id"]}/>
+              <label><input type="checkbox" name="quota_reviewed" value="yes" required/> He revisado la cuota remota y el espacio disponible.</label>
+              <label><input type="checkbox" name="confirmed" value="yes" required/> Autorizo la subida de esta revisión de código.</label>
+              <button type="submit" disabled={!(@connectivity && @connectivity["remote_enabled"])}>Poner subida de código en cola</button>
+            </form>
+          </article>
+        </div>
+        <button phx-click="runtime_transfers">Actualizar transferencias de runtime y código</button>
+        <div :if={@runtime_transfers} id="runtime-transfers">
+          <h3>Transferencias de runtime y código</h3>
+          <p :if={!@runtime_transfers["enabled"]}>Destino de runtime no configurado; no se puede enviar.</p>
+          <p :if={@runtime_transfers["tasks"] == []}>No hay transferencias.</p>
+          <article :for={task <- @runtime_transfers["tasks"]}>
+            <p>Tarea <%= task["id"] %> · <%= task["state"] %> · <%= task["verified_files"] %> archivos verificados</p>
+            <p><%= task["verified_bytes"] %> / <%= task["approved_bytes"] %> bytes verificados</p>
+            <p :if={task["receipt"]}>Recibo SHA-256: <%= task["receipt"]["manifest_sha256"] %> · No instalado ni ejecutado</p>
+            <form :if={task["state"] in ["RUNNING", "UNCERTAIN"]} phx-submit="runtime_verify">
+              <input type="hidden" name="task_id" value={task["id"]}/>
+              <label><input type="checkbox" name="remote_stopped" value="yes" required/> Confirmo que el proceso remoto anterior terminó.</label>
+              <button type="submit" disabled={!(@connectivity && @connectivity["remote_enabled"])}>Verificar destino sin reenviar</button>
+            </form>
+          </article>
+        </div>
+        <button phx-click="hpc_transfer_diagnostics" disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}>Diagnosticar servidor de transferencias</button>
+        <div :if={@hpc_transfer_diagnostics} id="hpc-transfer-diagnostics">
+          <h3>Conexión de transferencias</h3>
+          <p>Estado: <%= @hpc_transfer_diagnostics["status"] %> <%= @hpc_transfer_diagnostics["reason"] || "" %></p>
+          <p>Alias: <%= @hpc_transfer_diagnostics["transfer_alias"] || "No configurado" %></p>
+          <p>Identidad: <%= @hpc_transfer_diagnostics["identity"] || "No verificada" %></p>
+          <p :for={{name, state} <- @hpc_transfer_diagnostics["checks"]}><%= name %>: <%= state %></p>
+          <p>Cuota no verificada. No se crean archivos ni se autorizan transferencias.</p>
         </div>
         <button phx-click="hpc_preflight" disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}>Diagnosticar conexión HPC</button>
         <p :if={@hpc_error} role="alert"><%= @hpc_error %></p>

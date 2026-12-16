@@ -5,6 +5,10 @@ on:
     paths:
       - 'apps/training_studio_desktop/**'
       - '.github/workflows/training-studio-desktop.yml'
+  pull_request:
+    paths:
+      - 'apps/training_studio_desktop/**'
+      - '.github/workflows/training-studio-desktop.yml'
   workflow_dispatch:
 permissions:
   contents: read

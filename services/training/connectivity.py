@@ -46,3 +46,7 @@ class GuardedTransport:
     def upload_file_new(self,*args,**kwargs):
         self.policy.require()
         return self.transport.upload_file_new(*args,**kwargs)
+
+    def upload_verified_file_new(self,*args,**kwargs):
+        self.policy.require()
+        return self.transport.upload_verified_file_new(*args,**kwargs)

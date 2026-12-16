@@ -37,7 +37,7 @@ Package: capibara-training-studio
 Version: $version
 Architecture: amd64
 Maintainer: Anachroni
-Depends: python3 (>= 3.12), python3 (<< 3.13), libwebkit2gtk-4.1-0, libgtk-3-0, libssl3t64, libsecret-tools, openssh-client, libayatana-appindicator3-1, libncurses6, libstdc++6
+Depends: python3 (>= 3.12), python3 (<< 3.13), libwebkit2gtk-4.1-0, libgtk-3-0, libssl3t64, libsecret-tools, openssh-client, git, libayatana-appindicator3-1, libncurses6, libstdc++6
 Description: Capibara Training Studio Linux development candidate
  Local CPU preparation and remote HPC control.
 EOF

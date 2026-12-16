@@ -9,6 +9,7 @@ from training.hpc.experiment_config import ExperimentConfig
 from training.hpc.providers.marenostrum5 import Allocation
 from .authentication import require_token
 from .worker_status import worker_status
+from .hpc_profile_view import valid_module_name, valid_module_selection
 from .schemas import ExperimentRequest, RecoveryRequest
 from .metrics_service import parse_metrics
 from .experiment_analysis import summarize
@@ -21,7 +22,7 @@ from .research_dashboard import research_series, comparability
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None, cpu_queue=None, connectivity=None, publication_service=None):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None, cpu_queue=None, connectivity=None, publication_service=None, native_inputs=None, runtime_queue=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -138,6 +139,100 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
             return coordinator.read((provider.name,"software"),profile_view.software,cache=False)
         except Exception:
             raise HTTPException(503,"Software inventory unavailable") from None
+
+    @app.post("/hpc/module-details")
+    def hpc_module_details(request: dict):
+        require_online()
+        if profile_view is None:
+            raise HTTPException(409, "Profile view unavailable")
+        if set(request) != {"module"} or not valid_module_name(request["module"]):
+            raise HTTPException(422, "Select an explicit supported module version")
+        name = request["module"]
+        try:
+            return coordinator.read((provider.name, "module-details", name),
+                                    lambda: profile_view.inspect_module(name), cache=False)
+        except Exception:
+            raise HTTPException(503, "Module metadata unavailable") from None
+
+    @app.post("/hpc/module-preview")
+    def hpc_module_preview(request: dict):
+        require_online()
+        if profile_view is None:
+            raise HTTPException(409, "Profile view unavailable")
+        if set(request) != {"modules"} or not valid_module_selection(request["modules"]):
+            raise HTTPException(422, "Select one to eight distinct supported module versions")
+        names = sorted(request["modules"])
+        try:
+            return coordinator.read((provider.name, "module-preview", tuple(names)),
+                                    lambda: profile_view.preview_modules(names), cache=False)
+        except Exception:
+            raise HTTPException(503, "Module preview unavailable") from None
+
+    @app.post("/hpc/transfer-diagnostics")
+    def hpc_transfer_diagnostics():
+        require_online()
+        if profile_view is None:
+            raise HTTPException(409, "Profile view unavailable")
+        try:
+            return coordinator.read((provider.name, "transfer-diagnostics"),
+                                    profile_view.transfer_diagnostics, cache=False)
+        except Exception:
+            raise HTTPException(503, "Transfer diagnostic unavailable") from None
+
+    @app.post("/hpc/runtime-inventory")
+    def hpc_runtime_inventory():
+        require_online()
+        if profile_view is None:
+            raise HTTPException(409, "Profile view unavailable")
+        try:
+            return coordinator.read((provider.name, "runtime-inventory"),
+                                    profile_view.runtime_inventory, cache=False)
+        except Exception:
+            raise HTTPException(503, "Runtime inventory unavailable") from None
+
+    @app.get("/runtime/wheelhouses")
+    def runtime_wheelhouses(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+        return {"enabled": native_inputs is not None,
+                "wheelhouses": native_inputs.wheelhouses(limit, offset) if native_inputs else []}
+
+    @app.get("/source/revisions")
+    def source_revisions(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+        return {"enabled": native_inputs is not None,
+                "sources": native_inputs.sources(limit, offset) if native_inputs else []}
+
+    @app.get("/runtime/transfers")
+    def runtime_transfers(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+        targets = runtime_queue.targets() if runtime_queue else {}
+        return {"enabled": runtime_queue is not None,
+                "tasks": runtime_queue.list(limit, offset) if runtime_queue else [],
+                "target": targets.get("wheelhouse"), "source_target": targets.get("source")}
+
+    @app.post("/runtime/transfers", status_code=202)
+    def enqueue_runtime_transfer(request: dict):
+        require_online()
+        if runtime_queue is None:
+            raise HTTPException(409, "Runtime transfer profile unavailable")
+        if set(request) != {"input_id", "confirmed", "quota_reviewed"}:
+            raise HTTPException(422, "Explicit transfer and quota confirmation required")
+        try:
+            task = runtime_queue.enqueue(request["input_id"], confirmed=request["confirmed"],
+                                         quota_reviewed=request["quota_reviewed"])
+        except (ValueError, TypeError):
+            raise HTTPException(422, "Runtime transfer request rejected") from None
+        return {"task_id": task, "state": "QUEUED"}
+
+    @app.post("/runtime/transfers/{task}/verify", status_code=202)
+    def verify_runtime_transfer(task: int, request: dict):
+        require_online()
+        if runtime_queue is None:
+            raise HTTPException(409, "Runtime transfer profile unavailable")
+        if request != {"remote_stopped": True} or request.get("remote_stopped") is not True:
+            raise HTTPException(422, "Confirm previous remote process stopped")
+        try:
+            runtime_queue.request_verify(task, remote_stopped=True)
+        except ValueError:
+            raise HTTPException(409, "Runtime transfer not eligible for verification") from None
+        return {"task_id": task, "state": "QUEUED"}
 
     @app.get("/hpc/query-coordinator")
     def query_coordinator():

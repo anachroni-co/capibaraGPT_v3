@@ -9,19 +9,21 @@ from .cpu_queue import configured_cpu_queue
 from .dataset_queue import DatasetQueue
 from .dataset_lifecycle import DatasetLifecycle
 from .dataset_transfer import DatasetTransfer
+from .native_inputs import NativeInputs
+from .runtime_transfer import configured_runtime_queue
 from .connectivity import Connectivity, GuardedTransport
 from training.hpc.remote.ssh_client import SSHClient
 
 
 def pending(path, enabled):
-    """Fail closed across both queues on unresolved work."""
+    """Fail closed across all queues on unresolved work."""
     with closing(sqlite3.connect(path)) as db:
         db.execute("BEGIN")
         tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        for table in ("cpu_tasks","dataset_tasks"):
+        for table in ("cpu_tasks","dataset_tasks","runtime_tasks"):
             if table in tables and db.execute(f"SELECT 1 FROM {table} WHERE state IN ('RUNNING','UNCERTAIN') LIMIT 1").fetchone():
                 return {"state":"BLOCKED","queue":table}
-        for table in ("dataset_tasks","cpu_tasks"):
+        for table in ("dataset_tasks","runtime_tasks","cpu_tasks"):
             if table in enabled and table in tables and db.execute(f"SELECT 1 FROM {table} WHERE state='QUEUED' LIMIT 1").fetchone():
                 return {"state":"QUEUED","queue":table}
     return {"state":"IDLE"}
@@ -48,6 +50,10 @@ def main():
     if cfg.get("managed_dataset_root") and policy.enabled():
         lifecycle=DatasetLifecycle(catalog,DatasetTransfer(catalog,GuardedTransport(SSHClient(cfg.get("transfer_ssh_alias",cfg["ssh_alias"])),policy),cfg["managed_dataset_root"]))
         queues["dataset_tasks"]=DatasetQueue(lifecycle)
+    if policy.enabled():
+        runtime = configured_runtime_queue(cfg, NativeInputs(catalog.path), policy)
+        if runtime is not None:
+            queues["runtime_tasks"] = runtime
     # A specific, persisted recovery authorization is the only exception
     # to the ordinary unresolved-queue block.
     if "dataset_tasks" in queues:
