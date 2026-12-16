@@ -1,0 +1,37 @@
+name: Checkpoint Evolution CPU
+on:
+  pull_request:
+    paths:
+      - 'services/training/evolution*.py'
+      - 'tests/evolution/**'
+      - 'scripts/evolution_mutations.py'
+      - '.github/workflows/checkpoint-evolution.yml'
+  push:
+    branches: [main, feat/checkpoint-evolution-engine]
+    paths:
+      - 'services/training/evolution*.py'
+      - 'tests/evolution/**'
+      - 'scripts/evolution_mutations.py'
+      - '.github/workflows/checkpoint-evolution.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Public source only. No external actions, credentials or ML packages.
+      - name: Fetch exact workflow commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init .
+          git fetch --no-tags --depth=1 "https://github.com/anachroni-co/capibaraGPT_v3.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Unit contract and ranking tests
+        run: python3 -m unittest discover -s tests/evolution -v
+      - name: Targeted safety mutations
+        run: python3 scripts/evolution_mutations.py

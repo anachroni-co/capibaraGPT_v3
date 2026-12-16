@@ -1,0 +1,144 @@
+# Capibara Evolution Engine — phase 1–3 foundation
+
+## Audit baseline
+Review of main at 2fd8a2b7f5a106cbfe828bf84b47b1b162e1df2e (PR #166).
+* `services/training/github_registry.py`, publication service and outbox already
+  publish immutable sanitized snapshots to the designated **private**
+  capibara-training-registry. They do not publish model tensors. Do not copy
+  weights or private metadata to the public source repository.
+* `registry_versions.py` explicitly forbids marking v2 inventory rows as
+  hash/restore-verified. Keep the existing version and canonical bytes unchanged.
+  Evolution records are a derived metadata contract, not another database or
+  competing artifact owner. `artifact_catalog.py` remains the locator authority.
+* `checkpoint_inventory.py` records only metadata markers; use JAX/Orbax
+  `jax_checkpoint.py` for full-state restore and existing checkpoint managers for
+  storage. No pickle deserialization in Evolution or CI.
+* `research_dashboard.py` and `experiment_analysis.py` analyze training loss and
+  throughput. Those are not held-out quality measurements.
+* `scripts/soup_checkpoints.py` already implements uniform, greedy, SLERP and
+  task-vector variants; do not duplicate. Its greedy implementation currently
+  passes apply_fn=None to validation and must be fixed before scientific use;
+  its pickle input is trusted-local only. Its SLERP needs numerical testing
+  (especially antiparallel/zero vectors).
+* `compute_router.py` has LARGE_EVAL, explicit remote capability and confirmation.
+  `providers/google_tpu.py` returns dispatch disabled even if allocation READY.
+  Never bypass this restriction. Existing submission journals/budget policies
+  govern any future evaluation job.
+* Training Studio Phoenix is a client of the Python control plane. No UI or
+  training API state machine changes in this PR; integration follows after
+  validating metadata and evidence on real jobs.
+
+## Contracts and phased status
+1. Content-addressed descriptors: canonical JSON SHA256, existing snapshot
+   digest, experiment, attempt, step, artifact digest from the existing catalog,
+   dataset manifest, source commit, model config/tokenizer/tensor schema hashes,
+   architecture, parameters, storage kind, declared expert categories, parent IDs
+   and operation. Multiple parents permit a DAG; parent order records composition
+   order. Existing snapshot verification via registry_reader is prerequisite.
+   `bind` checks the digest and observed step, plus managed runtime source,
+   tokenizer, model configuration and dataset. Inventory is **not** evidence of
+   actual tensor integrity, and descriptor hashes alone cannot prove provenance.
+2. Versioned evaluation protocol: benchmark, evaluator, hardware hashes and
+   category objectives with normalized scores (0–100, larger is better), weights
+   and critical minimums. Normalization, sample sets, splits, metric direction,
+   uncertainty, seed and hardware conditions must be specified in the hashed
+   evaluator/protocol assets by research staff. Never compare raw loss to scores.
+   A report must bind a request, exact artifact, protocol, job receipt and target;
+   independent operator-approved report digest required. Integrity, finite values
+   and no critical regression are hard gates in addition to minimums.
+3. Derive CQS, category champions (measured scores regardless of declared purpose),
+   Pareto sets and complementary candidates. Cohorts isolate architecture, size,
+   config, tokenizer, tensor schema, roots, artifact kind and evaluation backend.
+   Protocol is common to the entire invocation. Ties use lexical immutable ID,
+   never recency. Equal profiles are nondominated. A champion is not automatic
+   promotion. Composition candidates are metadata hypotheses, not actual merges.
+4. Planned: authenticate evaluation evidence against scheduler/provider receipts,
+   automate safe registration from the existing publication service, add UI
+   projection, enable approved remote evaluator adapters, and validate real models.
+5. Planned: benchmark compositions with a separate held-out set, evaluate parent
+   regressions and cost, record resulting artifact and provenance, and add explicit
+   promotion and rollback decisions. No auto-promotion, weights or optimizer merge.
+
+## Offline operator flow
+Use a protected private workspace. From the existing registry reader, retrieve and
+ validate a pinned snapshot; store only the returned manifest as snapshot.json.
+A descriptor is reviewed against catalog and runtime evidence before it is
+accepted. Commands from source root:
+
+```bash
+python3 -m services.training.evolution_cli bind descriptor.json snapshot.json
+python3 -m services.training.evolution_cli plan descriptor.json protocol.json marenostrum5 --minutes 15 --devices 4 > request.json
+python3 -m services.training.evolution_cli plan descriptor.json protocol.json google_tpu --minutes 15 --devices 8 > request-tpu.json
+python3 -m services.training.evolution_cli rank records.json protocol.json evidence.json approved-digests.json snapshots.json
+```
+
+The rank input records.json is an array of descriptors; snapshots.json maps
+snapshot digest to validated existing manifest. evidence.json maps checkpoint
+ID to {"request": request-object, "report": report-object}. approved-digests.json
+is a list of report digests independently established by an authorized reviewer
+after verifying real artifact hashes, finite tensors, held-out benchmark outputs,
+parent regressions and scheduler receipts. Do not use a digest list generated by an
+untrusted report producer. No signatures are verified by the current prototype.
+The resulting projection contains evaluated profiles, Pareto, champions and
+candidate parents; missing evaluations remain explicitly unevaluated. Keep
+private inputs and outputs out of public CI logs.
+
+## Composition compatibility and experiments
+| Method | Required preflight | Experiment |
+|---|---|---|
+| SLERP | Two compatible floating tensor trees, same single ancestor, config/tokenizer and dtype | Sweep t, compare endpoints and linear interpolation; handle zero and antiparallel norms |
+| TIES | Exact common base weights and matching task-vector tensor schema | Trim deltas, resolve sign conflicts, evaluate density and scale |
+| DARE | Exact common base and deterministic task-vector sparsification | Sweep drop rate, rescale surviving deltas, record seeds |
+| LoRA | Same exact base and adapter target module mapping; rank/scaling conventions | Compose deltas, validate materialized weights, compare adapters alone |
+| MoE | Compatible expert interfaces, hidden dimensions, layer positions and router/dispatch contract | Calibrate router, monitor expert load, latency and isolation |
+| Distillation | Teacher/student representation alignment or text-level targets and compatible licenses | Evaluate teacher coverage, student held-out quality and cost |
+Conservative metadata preflight currently proposes only SLERP/TIES/DARE, and
+requires a common single root. Root is not proof of the exact common task-vector
+base: resolve and inspect base weights before executing TIES/DARE. No adapter/MoE
+or cross-architecture direct merge proposal is generated. For hybrid
+Transformer–Mamba verify SSM state dimensions, discretization, projections,
+normalization, MoE expert layout and tokenizer by inspecting tensor manifests.
+Never combine optimizer states; a merged artifact starts a new optimizer unless
+a separate, proven continuation protocol exists. Each child records parent IDs,
+method and new artifact hash; future execution evidence must also record exact
+coefficients, masks, randomness, licenses, and code commit.
+
+## CI / delegated evaluation deployment
+The source repo workflow runs CPU tests and mutation checks at the exact commit
+without marketplace actions, secrets or GPU provisioning. It does not have access
+to the private registry or real checkpoint bytes. A public PR cannot trigger
+private evaluation, upload registry contents or run on a privileged worker.
+
+Private registry deployment (not enabled in this PR):
+* A push affecting reviewed snapshot/descriptors can run offline schema checks
+  using pinned Evolution source and existing registry reader; only a separate
+  authorized approval input can admit actual reports to ranking.
+* A protected manually dispatched job creates request.json (or reads a reviewed
+  request). Never run arbitrary PR code on an HPC/TPU-connected runner.
+* An operator/approved worker consumes the request, checks artifact availability
+  and digest through ArtifactCatalog, asks the existing compute router for
+  LARGE_EVAL, validates budget and requires explicit approval before submission.
+  For MN5 use existing SSH/SLURM and job receipts; for TPU only use the adapter
+  after dispatch is implemented and explicitly enabled. Never dispatch from CI
+  merely because a metadata request exists.
+* Evaluation runs on the approved accelerator, with isolated held-out benchmark
+  data; return small report and evidence references via the existing private
+  publication mechanism or a reviewed sidecar. Approve its digest independently
+  and run rank. Failed integrity gates block promotion.
+* Existing public repository CI is intentionally separate from registry events.
+  Access to the private registry, runner setup, actual evaluator and publication
+  extension must be completed before per-checkpoint CI evaluation is operational.
+
+The CPU workflow uses a hosted runner and public git fetch, not actions/checkout
+or actions/setup-python. This avoids those action allowlist restrictions; runner
+availability and org permissions still need confirmation.
+
+## Reproducible verification
+```bash
+python3 -m unittest discover -s tests/evolution -v
+python3 scripts/evolution_mutations.py
+```
+
+Targeted mutants exercise provenance, lineage, trust, integrity/numeric/regression
+gates, minimum score, Pareto strictness, compatibility, and request binding.
+These synthetic tests are not model benchmarks, fuzz coverage or accelerator tests.
