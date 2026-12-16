@@ -40,6 +40,9 @@ class EvolutionStore:
             db.execute("""CREATE TABLE IF NOT EXISTS evolution_dispatches (
                 id TEXT PRIMARY KEY, target TEXT NOT NULL, job_id TEXT NOT NULL,
                 payload TEXT NOT NULL, UNIQUE(target,job_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS evolution_queue (
+                request_id TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE,
+                payload TEXT NOT NULL, cancelled INTEGER NOT NULL CHECK(cancelled IN (0,1)))""")
             db.execute("""CREATE TABLE IF NOT EXISTS evolution_scheduler_evidence (
                 receipt TEXT PRIMARY KEY REFERENCES evolution_evaluations(id),
                 binding TEXT NOT NULL UNIQUE REFERENCES evolution_dispatches(id),
@@ -103,6 +106,8 @@ class EvolutionStore:
             ident = job["checkpoint"]
             e.require(ident in nodes, "Unknown checkpoint")
             e.validate_request(job, ident, nodes[ident], spec)
+            queued = db.execute("SELECT cancelled FROM evolution_queue WHERE request_id=?", (e.digest(job),)).fetchone()
+            e.require(queued is None or not queued[0], "Cancelled evaluation request")
             binding = scheduler.binding_for(job, scheduler_id, reviewed_dispatch_digest)
             digest = e.digest(binding)
             previous = db.execute("SELECT id,payload FROM evolution_dispatches WHERE target=? AND job_id=?",

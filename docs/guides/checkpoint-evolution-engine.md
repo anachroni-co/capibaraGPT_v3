@@ -305,3 +305,49 @@ Google TPU allocation preflight is still not an execution receipt and
 `bind-job` rejects TPU requests. Actual provider dispatch, device usage
 reconciliation, remote authentication and live scheduler acceptance remain
 pending. No accelerator allocation, job dispatch, or promotion is enabled.
+
+## Phase 5a — advisory scientific evaluation queue
+
+EvaluationQueue adds a single metadata table to the existing Studio DB and
+reuses EvolutionStore's transaction boundary and checkpoint identities.
+A benchmark manifest is `{"version":1,"datasets":{category:dataset_sha256}}`.
+The categories must exactly match the versioned protocol's objectives and
+the canonical digest of the manifest must match the protocol's benchmark
+hash. This pins identity, not dataset quality or license; reviewed benchmark
+assets and staging evidence remain prerequisites. The recommendation function
+sorts reviewed suites by declared expert-purpose overlap, not by estimated
+accuracy. The operator chooses the protocol and priority (integer 0–100).
+Identical requests are idempotent and conflicting metadata is rejected.
+
+```bash
+python3 -m services.training.evolution_cli queue-add studio.db protocol.json request.json manifest.json 50
+python3 -m services.training.evolution_cli queue-list studio.db
+python3 -m services.training.evolution_cli queue-cancel studio.db REQUEST_SHA256
+```
+
+The Python controller invokes `EvaluationQueue(store).plan(capabilities,
+mn5_budget_view=existing_budget_view)`. It reuses Task.LARGE_EVAL and the
+existing compute_router for every staged dataset, and BudgetView.snapshot
+for the existing training budget. The advisory batch sorts by operator priority,
+category overlap, least accelerator-minutes and immutable request ID. It
+checks profile device geometry, node/walltime limits and subtracts each
+plannable item's estimate from the *in-memory forecast* only. Unknown budgets,
+legacy reservation gaps, already-over-budget observations, and any existing
+unreconciled evaluation dispatch block planning; external evaluation jobs
+are not yet included in the unified reservation journal. The budget view
+can change after inspection; no planning result allocates, reserves, refunds
+or authorizes anything. The planner is intentionally controller-only rather
+than accepting caller-supplied "available budget" via the CLI.
+
+Google TPU requests can be queued and retain estimated chip-minutes, but are
+always blocked for execution planning pending the real provider adapter.
+No implicit target fallback. Local cancellation is permanent for the exact
+request and is prohibited once its external job is bound. Queue state is
+derived from the existing evaluation dispatch and accounting evidence, so
+there is no separate training state machine. ACCOUNTING_RECORDED describes
+the scheduler observation, not scientific success or promotion.
+
+Future work: shared reservation and dispatch lifecycle for LARGE_EVAL, live
+benchmark worker, reconciliation of external dispatches against actual device
+usage, failure/retry policy, and Training Studio UI. Current queue tests use
+the actual pure compute router with synthetic budget/capability snapshots.

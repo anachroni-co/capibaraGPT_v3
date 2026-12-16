@@ -39,6 +39,7 @@ STORE_MUTANTS = {
     "scheduler receipt uniqueness": ('existing[0] == receipt', 'True'),
     "dispatch immutable binding": ('previous == (digest, canonical(binding))', 'True'),
     "scheduler observation integrity": ('e.digest(proof) == ident', 'True'),
+    "cancelled dispatch": ('queued is None or not queued[0]', 'True'),
     "ranking integrity": ('e.digest(payload) == ident', 'True'),
 }
 
@@ -78,13 +79,30 @@ SCHEDULER_MUTANTS = {
 }
 
 
+QUEUE_MUTANTS = {
+    "benchmark digest": ('e.digest(manifest) == spec["benchmark"]', 'True'),
+    "benchmark objective coverage": ('set(datasets) == set(spec["objectives"])', 'True'),
+    "queue immutability": ('prior[:2] == (e.digest(payload), canonical(payload))', 'True'),
+    "queue cancellation barrier": ('self._dispatch_state(db, request_id) == "QUEUED", "Bound evaluation', 'True, "Bound evaluation'),
+    "queue budget debiting": ('available -= cost', 'pass'),
+    "queue cumulative budget": ('available is None or cost > available', 'False'),
+    "queue device geometry": ('job["devices"] % budget["devices_per_node"] != 0', 'False'),
+    "queue TPU gate": ('target == Target.GOOGLE_TPU', 'False'),
+    "queue staged benchmarks": ('not all(plan_route(Task.LARGE_EVAL, ds, capabilities, preferred=target).selected == target\n                         for ds in row["manifest"]["datasets"].values())', 'False'),
+    "queue unreconciled budget": ('if unreconciled:', 'if False:'),
+}
+
+
 def run():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         dest = path / "services/training"
         dest.mkdir(parents=True)
-        for name in ("evolution.py", "evolution_store.py", "artifact_catalog.py", "evolution_integrity.py", "evolution_orbax.py", "evolution_scheduler.py"):
+        for name in ("evolution.py", "evolution_store.py", "artifact_catalog.py", "evolution_integrity.py", "evolution_orbax.py", "evolution_scheduler.py", "evolution_queue.py"):
             shutil.copyfile(ROOT / "services/training" / name, dest / name)
+        router = path / "training/hpc"
+        router.mkdir(parents=True)
+        shutil.copyfile(ROOT / "training/hpc/compute_router.py", router / "compute_router.py")
         shutil.copytree(ROOT / "tests/evolution", path / "tests", ignore=shutil.ignore_patterns("__pycache__"))
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(path))
 
@@ -103,7 +121,8 @@ def run():
         for filename, mutants in (("evolution.py", MUTANTS), ("evolution_store.py", STORE_MUTANTS),
                                   ("evolution_integrity.py", INTEGRITY_MUTANTS),
                                   ("evolution_orbax.py", NATIVE_MUTANTS),
-                                  ("evolution_scheduler.py", SCHEDULER_MUTANTS)):
+                                  ("evolution_scheduler.py", SCHEDULER_MUTANTS),
+                                  ("evolution_queue.py", QUEUE_MUTANTS)):
             module = dest / filename
             source = module.read_text()
             for name, (old, new) in mutants.items():

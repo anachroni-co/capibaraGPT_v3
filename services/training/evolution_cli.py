@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from .evolution import checkpoint, from_snapshot, request, selection
 from .evolution_store import EvolutionStore
+from .evolution_queue import EvaluationQueue
 
 
 def read(path):
@@ -44,6 +45,9 @@ def main():
         ("rank-attested", ("protocol", "receipts", "snapshots")),
         ("bind-job", ("protocol", "request", "scheduler_id", "reviewed_dispatch_digest")),
         ("history", ("ranking_id",)),
+        ("queue-add", ("protocol", "request", "manifest", "priority")),
+        ("queue-list", ()),
+        ("queue-cancel", ("request_id",)),
     ):
         command = subs.add_parser(name)
         command.add_argument("database")
@@ -73,6 +77,14 @@ def main():
             result = store.rank(read(args.protocol), read(args.receipts), read(args.snapshots),
                                 verify_files=args.command != "rank-stored",
                                 require_scheduler=args.command == "rank-attested")
+        elif args.command == "queue-add":
+            result = {"request": EvaluationQueue(store).enqueue(read(args.protocol), read(args.request),
+                                                                read(args.manifest), int(args.priority))}
+        elif args.command == "queue-list":
+            result = EvaluationQueue(store).list()
+        elif args.command == "queue-cancel":
+            EvaluationQueue(store).cancel(args.request_id)
+            result = {"cancelled": args.request_id}
         else:
             result = store.history(args.ranking_id)
     print(json.dumps(result, sort_keys=True, indent=2, allow_nan=False))
