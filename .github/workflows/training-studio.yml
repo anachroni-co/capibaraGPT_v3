@@ -27,6 +27,8 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates openssl python3 python3-venv
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # Container UID differs from the runner workspace owner. Trust only this workspace.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git init .
           git fetch --no-tags --depth=1 "https://github.com/anachroni-co/capibaraGPT_v3.git" "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
