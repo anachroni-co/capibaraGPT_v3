@@ -6,6 +6,9 @@ on:
       - 'services/training/checkpoint_integrity.py'
       - 'services/training/artifact_catalog.py'
       - 'tests/checkpoint_integrity/**'
+      - 'tests/checkpoint_restore/**'
+      - 'scripts/checkpoint_restore_mutations.py'
+      - 'training/hpc/jax_checkpoint.py'
       - 'scripts/checkpoint_integrity_mutations.py'
       - 'tests/evolution/**'
       - 'scripts/evolution_mutations.py'
@@ -17,6 +20,9 @@ on:
       - 'services/training/checkpoint_integrity.py'
       - 'services/training/artifact_catalog.py'
       - 'tests/checkpoint_integrity/**'
+      - 'tests/checkpoint_restore/**'
+      - 'scripts/checkpoint_restore_mutations.py'
+      - 'training/hpc/jax_checkpoint.py'
       - 'scripts/checkpoint_integrity_mutations.py'
       - 'tests/evolution/**'
       - 'scripts/evolution_mutations.py'
@@ -48,3 +54,8 @@ jobs:
         run: python3 -m unittest discover -s tests/checkpoint_integrity -v
       - name: Physical integrity mutations
         run: python3 scripts/checkpoint_integrity_mutations.py
+
+      - name: Restore contract tests
+        run: python3 -m unittest discover -s tests/checkpoint_restore -v
+      - name: Restore contract mutations
+        run: python3 scripts/checkpoint_restore_mutations.py
