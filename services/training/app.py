@@ -32,10 +32,12 @@ def app_factory():
     store, registry, ledger, catalog = configured_database(cfg)
     connectivity = Connectivity(store.path)
     transport = GuardedTransport(SSHClient(cfg["ssh_alias"]),connectivity)
+    transfer_alias = cfg.get("transfer_ssh_alias")
+    transfer_transport = GuardedTransport(SSHClient(transfer_alias), connectivity) if "transfer_ssh_alias" in cfg else None
     managed = None
     lifecycle = None
     if cfg.get('managed_dataset_root'):
-        lifecycle = DatasetLifecycle(catalog, DatasetTransfer(catalog,GuardedTransport(SSHClient(cfg.get('transfer_ssh_alias',cfg['ssh_alias'])),connectivity),cfg['managed_dataset_root']))
+        lifecycle = DatasetLifecycle(catalog, DatasetTransfer(catalog,transfer_transport or transport,cfg['managed_dataset_root']))
         managed = ManagedDatasets(catalog,cfg['managed_dataset_root'])
     outbox=SyncOutbox(store.path)
     publication=PublicationService(outbox,connectivity) if cfg.get('github_registry_enabled') is True else None
@@ -44,6 +46,7 @@ def app_factory():
         datasets=cfg.get("datasets",{}), managed_datasets=managed, dataset_lifecycle=lifecycle, dataset_queue=DatasetQueue(lifecycle) if lifecycle else None,
         connectivity=connectivity, cpu_queue=configured_cpu_queue(cfg,ledger,catalog), atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
         sync_outbox=outbox, publication_service=publication, budget_view=BudgetView(registry,profile), accounting_journal=AccountingJournal(store.path),
-        profile_view=HPCProfileView(profile,transport,cfg.get("datasets",{})),
+        profile_view=HPCProfileView(profile,transport,cfg.get("datasets",{}),
+            transfer_transport=transfer_transport, transfer_root=cfg.get("managed_dataset_root")),
         provider_factory=lambda resolve: MareNostrumProvider(profile, transport, registry, resolve,
             atomic_journal=AtomicJournal(store, registry)))

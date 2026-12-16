@@ -122,3 +122,30 @@ def test_module_preview_requires_online_and_valid_selection(tmp_path):
     assert not result.json()["submission_authorized"]
     transport.run.assert_called_once()
     provider.submit.assert_not_called()
+
+
+def test_transfer_diagnostics_offline_gate(tmp_path):
+    from services.training.connectivity import Connectivity
+    from services.training.hpc_profile_view import HPCProfileView
+    profile = ClusterConfig("acct", "acc", "qos", "/repo", "/venv/python", "/runs", 2, 60, 16, 128)
+    store = ExperimentStore(tmp_path / "db")
+    login, transfer = Mock(host_alias="login"), Mock(host_alias="transfer")
+    transfer.run.side_effect = ["operator", "passed"]
+    view = HPCProfileView(profile, login, {}, transfer_transport=transfer, transfer_root="/gpfs/data")
+    provider = Mock()
+    provider.name = "marenostrum5"
+    app = create_app(token="x"*40, store=store, profile=profile, datasets={},
+                     provider_factory=lambda _: provider, profile_view=view,
+                     connectivity=Connectivity(store.path))
+    client = TestClient(app)
+    url = "/hpc/transfer-diagnostics"
+    assert client.post(url).status_code == 401
+    client.headers["Authorization"] = "Bearer " + "x"*40
+    assert client.post(url).status_code == 409
+    transfer.run.assert_not_called()
+    client.post("/connectivity", json={"remote_enabled": True})
+    result = client.post(url)
+    assert result.status_code == 200 and result.json()["identity"] == "operator"
+    assert not result.json()["transfer_authorized"]
+    assert transfer.run.call_count == 2
+    login.run.assert_not_called()

@@ -22,7 +22,8 @@ Status: work in progress. This document is the acceptance checklist for the next
 
 ### 2. Managed transfers
 Reuse the existing managed datasets pipeline and the [transfer roadmap](training-hpc-transfer-roadmap.md).
-- [ ] Verify login and transfer aliases separately with strict host-key checking, approved roots and quota evidence.
+- [x] Add read-only dedicated transfer-alias identity and configured dataset-root permission diagnostics via the existing guarded OpenSSH transport. No login fallback for diagnostics; require canonical root and report quota unverified.
+- [ ] Verify actual endpoint and per-account quota evidence; extend approved roots for other transfer classes.
 - [ ] Add explicit upload/download for pinned source, datasets, runtime packages and completed checkpoints; use native input selection where supported.
 - [ ] Integrate queue, progress, cancellation/reconciliation and checksum receipts. Stage before publication; reject traversal, symlink escapes, overwrite and unapproved roots. No automatic retries of ambiguous operations.
 - [ ] Exercise interruption, quota exhaustion, hash mismatch and offline behavior.

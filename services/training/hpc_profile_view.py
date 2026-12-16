@@ -2,6 +2,7 @@
 from dataclasses import asdict
 import re
 import subprocess
+from pathlib import PurePosixPath
 
 _IDENTIFIER=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
 
@@ -178,10 +179,12 @@ def parse_module_batch(raw, names):
 
 
 class HPCProfileView:
-    def __init__(self,profile,transport,datasets):
+    def __init__(self,profile,transport,datasets, *, transfer_transport=None, transfer_root=None):
         self.profile=profile
         self.transport=transport
         self.datasets=dict(datasets)
+        self.transfer_transport = transfer_transport
+        self.transfer_root = transfer_root
 
     def describe(self):
         return {"provider":"marenostrum5","ssh_alias":self.transport.host_alias,
@@ -269,6 +272,45 @@ class HPCProfileView:
             result["reason"] = "remote_command_failed"
         except Exception:
             result["reason"] = "metadata_unavailable"
+        return result
+
+
+    def transfer_diagnostics(self):
+        """Read-only check of the administratively configured transfer endpoint."""
+        transport = self.transfer_transport
+        result = {"status": "unavailable", "transfer_alias": None, "identity": None,
+                  "checks": {}, "quota_verified": False, "transfer_authorized": False,
+                  "profile_modified": False}
+        if transport is None or transport.host_alias == self.transport.host_alias:
+            result["reason"] = "dedicated_alias_not_configured"
+            return result
+        result["transfer_alias"] = transport.host_alias
+        root = self.transfer_root
+        try:
+            user = transport.run(["id", "-un"]).strip()
+            if not _IDENTIFIER.fullmatch(user):
+                raise ValueError("Invalid identity")
+            result["identity"] = user
+            result["checks"]["identity"] = "passed"
+        except Exception:
+            result["checks"]["identity"] = "unavailable"
+            return result
+        if not isinstance(root, str) or not re.fullmatch(r"/[A-Za-z0-9_./-]+", root) or ".." in PurePosixPath(root).parts:
+            result["checks"]["approved_dataset_root"] = "not_configured"
+            result["status"] = "partial"
+            return result
+        root = root.rstrip("/")
+        try:
+            # Never create a directory or test file; reject noncanonical paths and
+            # symlink traversal. The result is a permission observation, not quota.
+            response = transport.run(["sh", "-c",
+                'canonical=$(realpath -e -- "$1") && test "$canonical" = "$1" '
+                '&& test -d "$1" && test -r "$1" && test -w "$1" && test -x "$1" '
+                '&& printf passed', "studio-transfer", root]).strip()
+            result["checks"]["approved_dataset_root"] = "passed" if response == "passed" else "unavailable"
+        except Exception:
+            result["checks"]["approved_dataset_root"] = "unavailable"
+        result["status"] = "partial"
         return result
 
     def discover(self):

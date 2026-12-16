@@ -262,3 +262,49 @@ def test_module_preview_rejects_bad_selection_and_partial_metadata():
     result = v.preview_modules(names)
     assert result["status"] == "blocked" and result["order"] == []
     assert result["issues"] == [{"kind": "manual_review", "module": names[0]}]
+
+
+def test_transfer_diagnostics_uses_dedicated_alias_and_read_only_root_check():
+    v, login = setup()
+    transfer = Mock(host_alias="mn5-transfer")
+    transfer.run.side_effect = ["operator", "passed"]
+    v.transfer_transport = transfer
+    v.transfer_root = "/gpfs/approved"
+    result = v.transfer_diagnostics()
+    assert result["status"] == "partial"
+    assert result["transfer_alias"] == "mn5-transfer"
+    assert result["identity"] == "operator"
+    assert result["checks"] == {"identity": "passed", "approved_dataset_root": "passed"}
+    assert not result["quota_verified"] and not result["transfer_authorized"]
+    login.run.assert_not_called()
+    assert transfer.run.call_args_list[0].args[0] == ["id", "-un"]
+    args = transfer.run.call_args_list[1].args[0]
+    assert args[:2] == ["sh", "-c"]
+    assert args[-1] == "/gpfs/approved"
+    assert "realpath" in args[2] and "test -w" in args[2]
+    transfer.upload_file_new.assert_not_called()
+    assert "/gpfs/approved" not in str(result)
+
+
+def test_transfer_diagnostics_does_not_fall_back_to_login():
+    v, login = setup()
+    assert v.transfer_diagnostics()["reason"] == "dedicated_alias_not_configured"
+    v.transfer_transport = login
+    assert v.transfer_diagnostics()["reason"] == "dedicated_alias_not_configured"
+    login.run.assert_not_called()
+
+
+def test_transfer_diagnostics_redacts_failure_and_never_uses_invalid_root():
+    v, login = setup()
+    transfer = Mock(host_alias="transfer")
+    v.transfer_transport = transfer
+    v.transfer_root = "/gpfs/../private"
+    transfer.run.return_value = "operator"
+    result = v.transfer_diagnostics()
+    assert result["checks"]["approved_dataset_root"] == "not_configured"
+    transfer.run.assert_called_once_with(["id", "-un"])
+    transfer.run.side_effect = RuntimeError("private/known_hosts")
+    result = v.transfer_diagnostics()
+    assert result["checks"] == {"identity": "unavailable"}
+    assert "private" not in str(result)
+    login.run.assert_not_called()

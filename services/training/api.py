@@ -168,6 +168,17 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         except Exception:
             raise HTTPException(503, "Module preview unavailable") from None
 
+    @app.post("/hpc/transfer-diagnostics")
+    def hpc_transfer_diagnostics():
+        require_online()
+        if profile_view is None:
+            raise HTTPException(409, "Profile view unavailable")
+        try:
+            return coordinator.read((provider.name, "transfer-diagnostics"),
+                                    profile_view.transfer_diagnostics, cache=False)
+        except Exception:
+            raise HTTPException(503, "Transfer diagnostic unavailable") from None
+
     @app.get("/hpc/query-coordinator")
     def query_coordinator():
         return coordinator.stats()
