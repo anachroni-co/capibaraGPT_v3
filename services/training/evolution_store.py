@@ -10,6 +10,7 @@ from pathlib import Path
 from . import evolution as e
 from .artifact_catalog import ArtifactCatalog
 from .evolution_integrity import inspect_weights
+from .evolution_orbax import inspect_full_state
 
 
 def canonical(value):
@@ -86,10 +87,12 @@ class EvolutionStore:
                        (receipt, ident, e.protocol(spec), canonical(payload)))
             return receipt
 
-    def rank(self, spec, receipts, snapshots, *, verify_files=False):
+    def rank(self, spec, receipts, snapshots, *, verify_files=False, native_contexts=None):
         """Explicit one-receipt-per-checkpoint selection, immutable ranking history."""
         e.require(type(receipts) is list and len(receipts) == len(set(receipts)), "Duplicate receipt")
         verified, blocked = {}, {}
+        native_contexts = {} if native_contexts is None else native_contexts
+        e.require(not native_contexts or verify_files, "Native contexts require verified ranking")
         if verify_files:
             # Never keep a SQLite write transaction open while hashing model bytes.
             with self.transaction() as db:
@@ -98,8 +101,13 @@ class EvolutionStore:
             for node in candidates:
                 ident = e.checkpoint(node)
                 try:
-                    verified[ident] = inspect_weights(node, catalog.lookup(node["artifact"]))
-                except (ValueError, OSError, UnicodeError, RecursionError) as exc:
+                    artifact = catalog.lookup(node["artifact"])
+                    if node["kind"] == "full_state" and ident in native_contexts:
+                        template, expected_metadata = native_contexts[ident]
+                        verified[ident] = inspect_full_state(node, artifact, template, expected_metadata)
+                    else:
+                        verified[ident] = inspect_weights(node, artifact)
+                except (ValueError, OSError, UnicodeError, RecursionError, ImportError, RuntimeError) as exc:
                     blocked[ident] = str(exc) if type(exc) is ValueError else "Artifact inspection failed"
         with self.transaction() as db:
             records = self._records(db)

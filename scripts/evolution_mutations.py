@@ -51,12 +51,25 @@ INTEGRITY_MUTANTS = {
 }
 
 
+NATIVE_MUTANTS = {
+    "native directory identity": ('before["sha256"] == node["artifact"]', 'True'),
+    "native directory recheck": ('directory_identity(artifact["locator"]) == before', 'True'),
+    "native finite state": ('bool(jax.device_get(jax.numpy.all(jax.numpy.isfinite(leaf))))', 'True'),
+    "native template": ('schema == reference and tree == expected_tree', 'True'),
+    "native schema": ('e.digest(schema) == node["tensors"]', 'True'),
+    "native parameters": ('count == node["parameters"]', 'True'),
+    "native step": ('int(value) == node["step"]', 'True'),
+    "native process gate": ('jax.process_count() == 1', 'True'),
+    "native dataset binding": ('expected_metadata.get("dataset_manifest_sha256") == node["dataset"]', 'True'),
+}
+
+
 def run():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         dest = path / "services/training"
         dest.mkdir(parents=True)
-        for name in ("evolution.py", "evolution_store.py", "artifact_catalog.py", "evolution_integrity.py"):
+        for name in ("evolution.py", "evolution_store.py", "artifact_catalog.py", "evolution_integrity.py", "evolution_orbax.py"):
             shutil.copyfile(ROOT / "services/training" / name, dest / name)
         shutil.copytree(ROOT / "tests/evolution", path / "tests", ignore=shutil.ignore_patterns("__pycache__"))
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(path))
@@ -74,7 +87,8 @@ def run():
         survived = []
         total = 0
         for filename, mutants in (("evolution.py", MUTANTS), ("evolution_store.py", STORE_MUTANTS),
-                                  ("evolution_integrity.py", INTEGRITY_MUTANTS)):
+                                  ("evolution_integrity.py", INTEGRITY_MUTANTS),
+                                  ("evolution_orbax.py", NATIVE_MUTANTS)):
             module = dest / filename
             source = module.read_text()
             for name, (old, new) in mutants.items():

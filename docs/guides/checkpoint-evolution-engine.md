@@ -221,3 +221,41 @@ SafeTensors, adapter files and remote GCS objects rather than interpreting
 them as verified single-file weights. The existing JAX restore implementation
 must be used for a future full-state verification adapter. No independent
 scheduler receipt authentication or real benchmark run is delivered here.
+
+## Phase 4c.2a — native full-state worker contract
+
+The native verifier runs only on a trusted, explicitly configured Python
+worker with JAX and Orbax available. It uses the existing
+`training.hpc.jax_checkpoint.restore_full_state` (not a second restorer),
+a caller-supplied training state template, and independently established
+expected training metadata (including the dataset manifest hash). The
+catalog identifier for an Orbax directory is the canonical Evolution digest
+of the complete relative regular-file inventory mapping paths to
+`{size_bytes, sha256}`; size is the sum of all file lengths. Symlinks and
+special entries fail closed. Use a protected, immutable checkpoint directory.
+The worker recomputes identity across restoration; this does not defend
+against a malicious local administrator who changes and reverts data between
+reads.
+
+The native parameter schema uses JAX tree path strings mapped to shape and
+dtype. It verifies the complete restored parameter and optimizer tree shape,
+dtype and structure against the trusted template, checks parameter count
+and schema identity, all restored numeric leaves for finite values, and
+the restored scalar integer step against the checkpoint descriptor. The
+optimizer schema and expected metadata digest are recorded in the proof.
+Single-process and fully addressable arrays only: multi-process restoration
+requires a collective verification protocol not provided here.
+
+To opt in from the trusted training worker, call the existing
+`EvolutionStore.rank(spec, receipts, snapshots, verify_files=True,
+native_contexts={checkpoint_id: (template, expected_metadata)})`.
+The template is a live state object built by the approved training code, not
+deserialized from a JSON input or dynamically imported via the CLI. Without
+that context, native weights remain blocked. The public CLI deliberately
+does not construct templates or execute an arbitrary model factory.
+
+This phase's CPU tests double the native runtime and verify the adapter
+contract, not an actual Orbax restore. Acceptance still requires a genuine
+save/restore on an allocated worker and independent SLURM/TPU accounting.
+No submit, scheduler receipt authentication, or multi-host execution is
+enabled here.
