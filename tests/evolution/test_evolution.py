@@ -84,8 +84,10 @@ class EvolutionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             e.lineage([self.records[0], child])
         parent = dict(self.records[0], kind="full_state")
-        child = dict(child, parents=[e.checkpoint(parent)], step=1)
-        with self.assertRaises(ValueError):
+        child = dict(child, parents=[e.checkpoint(parent)], step=1, attempt=2)
+        # Distinct observation identity: rejection must come from the resume
+        # step rule, not from duplicate (experiment, attempt, step, kind).
+        with self.assertRaisesRegex(ValueError, "Invalid resume ancestry"):
             e.lineage([parent, child])
         child["step"] = 2
         e.lineage([parent, child])
