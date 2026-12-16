@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 from .evolution import checkpoint, from_snapshot, request, selection
+from .evolution_store import EvolutionStore
 
 
 def read(path):
@@ -35,6 +36,16 @@ def main():
     rank.add_argument("evidence")
     rank.add_argument("approved_digests")
     rank.add_argument("snapshots")
+    for name, fields in (
+        ("register", ("records", "snapshots")),
+        ("approve", ("protocol", "request", "report", "approved_digest")),
+        ("rank-stored", ("protocol", "receipts", "snapshots")),
+        ("history", ("ranking_id",)),
+    ):
+        command = subs.add_parser(name)
+        command.add_argument("database")
+        for field in fields:
+            command.add_argument(field)
     args = parser.parse_args()
     if args.command == "bind":
         result = {"id": from_snapshot(read(args.checkpoint), read(args.snapshot))}
@@ -42,9 +53,20 @@ def main():
         record = read(args.checkpoint)
         result = request(checkpoint(record), record, read(args.protocol), args.target,
                          args.minutes, args.devices)
-    else:
+    elif args.command == "rank":
         result = selection(read(args.records), read(args.protocol), read(args.evidence),
                            frozenset(read(args.approved_digests)), read(args.snapshots))
+    else:
+        store = EvolutionStore(args.database)
+        if args.command == "register":
+            result = {"registered": store.register(read(args.records), read(args.snapshots))}
+        elif args.command == "approve":
+            result = {"receipt": store.approve(read(args.protocol), read(args.request),
+                                               read(args.report), args.approved_digest)}
+        elif args.command == "rank-stored":
+            result = store.rank(read(args.protocol), read(args.receipts), read(args.snapshots))
+        else:
+            result = store.history(args.ranking_id)
     print(json.dumps(result, sort_keys=True, indent=2, allow_nan=False))
 
 

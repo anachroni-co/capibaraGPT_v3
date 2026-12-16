@@ -1,0 +1,120 @@
+"""Local append-only evolution metadata, sharing Studio's existing artifact catalog.
+
+Trusted local operator boundary: no remote dispatch, artifact access or promotion.
+"""
+import json
+import sqlite3
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from . import evolution as e
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+class EvolutionStore:
+    def __init__(self, path):
+        self.path = Path(path).resolve(strict=True)
+        with self.transaction() as db:
+            e.require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifacts'").fetchone(),
+                      "Existing Studio artifact catalog required")
+            db.execute("CREATE TABLE IF NOT EXISTS evolution_schema (version INTEGER PRIMARY KEY)")
+            db.execute("INSERT OR IGNORE INTO evolution_schema VALUES (1)")
+            e.require(db.execute("SELECT version FROM evolution_schema").fetchall() == [(1,)],
+                      "Unsupported evolution schema")
+            db.execute("""CREATE TABLE IF NOT EXISTS evolution_checkpoints (
+                id TEXT PRIMARY KEY, artifact TEXT NOT NULL UNIQUE REFERENCES artifacts(sha256),
+                descriptor TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS evolution_evaluations (
+                id TEXT PRIMARY KEY, checkpoint TEXT NOT NULL REFERENCES evolution_checkpoints(id),
+                protocol TEXT NOT NULL, payload TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS evolution_rankings (
+                id TEXT PRIMARY KEY, payload TEXT NOT NULL)""")
+
+    @contextmanager
+    def transaction(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+
+    @staticmethod
+    def _records(db):
+        records = []
+        for ident, artifact, raw in db.execute("SELECT id,artifact,descriptor FROM evolution_checkpoints ORDER BY id"):
+            node = json.loads(raw)
+            e.require(e.checkpoint(node) == ident and node["artifact"] == artifact,
+                      "Corrupt checkpoint descriptor")
+            records.append(node)
+        return records
+
+    def register(self, records, snapshots):
+        """Caller supplies manifests previously validated by registry_reader."""
+        e.require(type(records) is list and bool(records), "Empty registration batch")
+        with self.transaction() as db:
+            items = {e.checkpoint(n): n for n in self._records(db)}
+            new = {}
+            for node in records:
+                ident = e.checkpoint(node)
+                e.require(node["snapshot"] in snapshots, "Missing existing registry snapshot")
+                e.from_snapshot(node, snapshots[node["snapshot"]])
+                e.require(db.execute("SELECT 1 FROM artifacts WHERE sha256=?", (node["artifact"],)).fetchone(),
+                          "Artifact absent from existing catalog")
+                if ident not in items:
+                    new[ident] = node
+                    items[ident] = node
+            e.lineage(list(items.values()))
+            db.executemany("INSERT INTO evolution_checkpoints VALUES (?,?,?)",
+                           [(i, n["artifact"], canonical(n)) for i, n in new.items()])
+            return sorted(new)
+
+    def approve(self, spec, job, report, approved_digest):
+        """Import an independently authorized digest; not scheduler attestation."""
+        ident = report["checkpoint"]
+        with self.transaction() as db:
+            nodes = {e.checkpoint(n): n for n in self._records(db)}
+            e.require(ident in nodes, "Unknown checkpoint")
+            e.require(e.digest(report) == approved_digest, "Approval digest mismatch")
+            e.evaluate(ident, nodes[ident], spec, job, report, {approved_digest})
+            payload = {"protocol": spec, "request": job, "report": report, "approved_digest": approved_digest}
+            receipt = e.digest(payload)
+            db.execute("INSERT OR IGNORE INTO evolution_evaluations VALUES (?,?,?,?)",
+                       (receipt, ident, e.protocol(spec), canonical(payload)))
+            return receipt
+
+    def rank(self, spec, receipts, snapshots):
+        """Explicit one-receipt-per-checkpoint selection, immutable ranking history."""
+        e.require(type(receipts) is list and len(receipts) == len(set(receipts)), "Duplicate receipt")
+        with self.transaction() as db:
+            records = self._records(db)
+            evidence, approved = {}, set()
+            for receipt in receipts:
+                row = db.execute("SELECT checkpoint,protocol,payload FROM evolution_evaluations WHERE id=?",
+                                 (receipt,)).fetchone()
+                e.require(row is not None, "Unknown approved receipt")
+                ident, protocol, raw = row
+                payload = json.loads(raw)
+                e.require(e.digest(payload) == receipt, "Corrupt approved receipt")
+                e.require(protocol == e.protocol(spec) and payload["protocol"] == spec,
+                          "Receipt protocol mismatch")
+                e.require(ident == payload["report"]["checkpoint"] and ident not in evidence,
+                          "Ambiguous checkpoint receipt selection")
+                evidence[ident] = {k: payload[k] for k in ("request", "report")}
+                approved.add(payload["approved_digest"])
+            projection = e.selection(records, spec, evidence, approved, snapshots)
+            # Convert tuple-valued cohort keys to canonical JSON representation.
+            result = json.loads(canonical({"version": 1, "checkpoints": sorted(e.checkpoint(n) for n in records),
+                                           "receipts": sorted(receipts), "projection": projection}))
+            ident = e.digest(result)
+            db.execute("INSERT OR IGNORE INTO evolution_rankings VALUES (?,?)", (ident, canonical(result)))
+            return {"id": ident, **result}
+
+    def history(self, ident):
+        with self.transaction() as db:
+            row = db.execute("SELECT payload FROM evolution_rankings WHERE id=?", (ident,)).fetchone()
+            e.require(row is not None, "Unknown ranking")
+            payload = json.loads(row[0])
+            e.require(e.digest(payload) == ident, "Corrupt ranking")
+            return {"id": ident, **payload}

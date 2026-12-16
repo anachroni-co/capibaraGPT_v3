@@ -1,5 +1,6 @@
 """Small deterministic safety mutation suite; no dependency downloads."""
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -27,39 +28,60 @@ MUTANTS = {
 }
 
 
+STORE_MUTANTS = {
+    "catalog membership": ('db.execute("SELECT 1 FROM artifacts WHERE sha256=?", (node["artifact"],)).fetchone()', 'True'),
+    "batch lineage": ('e.lineage(list(items.values()))', 'pass'),
+    "approval binding": ('e.digest(report) == approved_digest', 'True'),
+    "receipt integrity": ('e.digest(payload) == receipt', 'True'),
+    "receipt ambiguity": ('and ident not in evidence', 'and True'),
+    "ranking integrity": ('e.digest(payload) == ident', 'True'),
+}
+
+
 def run():
-    source = (ROOT / "services/training/evolution.py").read_text()
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         dest = path / "services/training"
         dest.mkdir(parents=True)
-        module = dest / "evolution.py"
+        for name in ("evolution.py", "evolution_store.py", "artifact_catalog.py"):
+            shutil.copyfile(ROOT / "services/training" / name, dest / name)
         shutil.copytree(ROOT / "tests/evolution", path / "tests", ignore=shutil.ignore_patterns("__pycache__"))
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(path))
 
-        def test(code):
-            compile(code, str(module), "exec")
-            module.write_text(code)
+        def test():
             return subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"],
                                   cwd=path, env=env, capture_output=True, text=True, timeout=30)
 
-        baseline = test(source)
+        baseline = test()
         if baseline.returncode:
             raise RuntimeError(baseline.stderr)
+        count = re.search(r"Ran (\d+) tests?", baseline.stderr)
+        if not count:
+            raise RuntimeError("Missing baseline test count")
         survived = []
-        for name, (old, new) in MUTANTS.items():
-            if source.count(old) != 1:
-                raise RuntimeError(f"Stale mutant: {name}")
-            result = test(source.replace(old, new))
-            # A changed assertion or unexpected exception indicates rejection behavior changed;
-            # compilation or test discovery failures never count as a killed mutant.
-            if result.returncode == 0:
-                survived.append(name)
-            elif "Ran 15 tests" not in result.stderr or "Failed to import test module" in result.stderr:
-                raise RuntimeError(result.stderr)
-            else:
-                print(f"KILLED: {name}")
-        print(f"{len(MUTANTS)-len(survived)}/{len(MUTANTS)} killed")
+        total = 0
+        for filename, mutants in (("evolution.py", MUTANTS), ("evolution_store.py", STORE_MUTANTS)):
+            module = dest / filename
+            source = module.read_text()
+            for name, (old, new) in mutants.items():
+                total += 1
+                if source.count(old) != 1:
+                    raise RuntimeError(f"Stale mutant: {name}")
+                changed = source.replace(old, new)
+                compile(changed, str(module), "exec")
+                module.write_text(changed)
+                try:
+                    result = test()
+                finally:
+                    module.write_text(source)
+                if result.returncode == 0:
+                    survived.append(name)
+                elif (not re.search(r"Ran " + count.group(1) + r" tests?\b", result.stderr)
+                      or "Failed to import test module" in result.stderr):
+                    raise RuntimeError(result.stderr)
+                else:
+                    print(f"KILLED: {name}")
+        print(f"{total-len(survived)}/{total} killed")
         if survived:
             raise RuntimeError(f"Survived: {survived}")
 

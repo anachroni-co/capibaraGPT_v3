@@ -152,3 +152,39 @@ Rejected evaluated checkpoints now expose failed gate/minimum reasons and the
 approved report digest, separately from unevaluated checkpoints. These are
 metadata checks, not physical verification or scheduler attestation. No remote
 submission or private registry publication is enabled by this change.
+
+## Phase 4b — persistent local evolution history
+
+The existing Studio SQLite database and ArtifactCatalog remain the storage and
+locator authority. The opt-in EvolutionStore extension initializes three
+metadata tables and an independent schema version in the **same database**.
+It does not create a second checkpoint database, copy weights, or persist
+private snapshot manifests. Registration validates the supplied pinned manifest
+and catalog membership, then validates the complete ancestry in one SQLite
+transaction. Repeated identical descriptors are idempotent. Local metadata is
+append-only through the service; SQLite administrators remain trusted.
+
+Explicit operator workflow (existing studio.db and reviewed inputs required):
+
+```bash
+python3 -m services.training.evolution_cli register studio.db records.json snapshots.json
+python3 -m services.training.evolution_cli approve studio.db protocol.json request.json report.json APPROVED_REPORT_SHA256
+python3 -m services.training.evolution_cli rank-stored studio.db protocol.json receipts.json snapshots.json
+python3 -m services.training.evolution_cli history studio.db RANKING_SHA256
+```
+
+receipts.json is an explicit array of previously returned receipt IDs. Select
+at most one approved evaluation per checkpoint for a ranking; repeated
+evaluations are retained and cannot overwrite older evidence. Each ranking
+stores the exact checkpoint set, selected receipts, protocol digest and
+derived projection under its canonical content hash. Ranking never promotes
+a checkpoint and historical rankings are not recomputed against new results.
+The database must be protected by the same OS permissions as Studio.
+
+Catalog membership does not prove that the bytes still exist or are intact.
+The approved report digest must be independently sourced by a trusted
+operator; the CLI does not authenticate the reviewer or scheduler. Imports
+require prior registry_reader validation; the CLI does not fetch manifests.
+No private publication, automatic evaluation dispatch, TPU allocation,
+actual tensor verification or UI wiring is enabled in phase 4b. Those
+remain separate acceptance gates. The 2,000-record lineage limit still applies.
