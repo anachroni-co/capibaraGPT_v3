@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'services/training/evolution*.py'
+      - 'services/training/checkpoint_integrity.py'
+      - 'services/training/artifact_catalog.py'
+      - 'tests/checkpoint_integrity/**'
+      - 'scripts/checkpoint_integrity_mutations.py'
       - 'tests/evolution/**'
       - 'scripts/evolution_mutations.py'
       - '.github/workflows/checkpoint-evolution.yml'
@@ -10,6 +14,10 @@ on:
     branches: [main, feat/checkpoint-evolution-engine, feat/checkpoint-evolution-runtime]
     paths:
       - 'services/training/evolution*.py'
+      - 'services/training/checkpoint_integrity.py'
+      - 'services/training/artifact_catalog.py'
+      - 'tests/checkpoint_integrity/**'
+      - 'scripts/checkpoint_integrity_mutations.py'
       - 'tests/evolution/**'
       - 'scripts/evolution_mutations.py'
       - '.github/workflows/checkpoint-evolution.yml'
@@ -35,3 +43,8 @@ jobs:
         run: python3 -m unittest discover -s tests/evolution -v
       - name: Targeted safety mutations
         run: python3 scripts/evolution_mutations.py
+
+      - name: Physical integrity tests
+        run: python3 -m unittest discover -s tests/checkpoint_integrity -v
+      - name: Physical integrity mutations
+        run: python3 scripts/checkpoint_integrity_mutations.py
