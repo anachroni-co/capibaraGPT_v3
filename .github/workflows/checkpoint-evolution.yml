@@ -9,6 +9,13 @@ on:
       - 'services/training/local_database.py'
       - 'requirements-training-api.txt'
       - 'tests/evolution_api/**'
+      - 'services/training/registry_export_v2.py'
+      - 'services/training/registry_versions.py'
+      - 'services/training/runtime_schema.py'
+      - 'services/training/runtime_evidence.py'
+      - 'services/training/experiment_service.py'
+      - 'tests/evolution_monitor/**'
+      - 'scripts/evolution_monitor_mutations.py'
       - 'scripts/evolution_api_mutations.py'
       - 'services/training/checkpoint_integrity.py'
       - 'services/training/artifact_catalog.py'
@@ -44,6 +51,13 @@ on:
       - 'services/training/local_database.py'
       - 'requirements-training-api.txt'
       - 'tests/evolution_api/**'
+      - 'services/training/registry_export_v2.py'
+      - 'services/training/registry_versions.py'
+      - 'services/training/runtime_schema.py'
+      - 'services/training/runtime_evidence.py'
+      - 'services/training/experiment_service.py'
+      - 'tests/evolution_monitor/**'
+      - 'scripts/evolution_monitor_mutations.py'
       - 'scripts/evolution_api_mutations.py'
       - 'services/training/checkpoint_integrity.py'
       - 'services/training/artifact_catalog.py'
@@ -159,3 +173,8 @@ jobs:
         run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_api -v'
       - name: Controller boundary mutations
         run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_api_mutations.py'
+
+      - name: Monitor and historical reconciliation tests
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_monitor -v'
+      - name: Monitor boundary mutations
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_monitor_mutations.py'

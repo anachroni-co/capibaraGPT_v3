@@ -57,6 +57,9 @@ def main(argv=None):
     strict.add_argument("database")
     strict.add_argument("protocol")
     strict.add_argument("selected_bundles")
+    review = subs.add_parser("stage-descriptor", help="Stage locally reviewed checkpoint metadata without a snapshot")
+    review.add_argument("database")
+    review.add_argument("descriptor")
     args = parser.parse_args(argv)
     if args.command == "bind":
         result = {"id": from_snapshot(read(args.checkpoint), read(args.snapshot))}
@@ -64,6 +67,9 @@ def main(argv=None):
         record = read(args.checkpoint)
         result = request(checkpoint(record), record, read(args.protocol), args.target,
                          args.minutes, args.devices)
+    elif args.command == "stage-descriptor":
+        from .evolution_monitor import ReviewedDescriptors
+        result = {"staged": ReviewedDescriptors(args.database).stage(read(args.descriptor))}
     elif args.command == "rank-registered":
         result = rank_registered(args.database, read(args.protocol), read(args.selected_bundles))
     else:

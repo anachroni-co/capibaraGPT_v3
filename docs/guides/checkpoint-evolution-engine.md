@@ -218,3 +218,74 @@ CPython 3.12 venv from the hosted runner, then runs the
 controller tests and targeted mutations. No marketplace actions or private
 credentials are used. Real HPC/TPU evidence, monitor ingestion, Phoenix
 integration and transactional promotion remain outstanding.
+
+## Phase 4.3e.3 — checkpoint monitor and reviewed metadata intake
+
+The existing authenticated `GET /experiments/{id}/checkpoints` now optionally
+reconciles the exact marker inventory already fetched by that route with the
+existing Studio SQLite database. This local observation side effect follows the
+existing status-observation pattern; it makes no additional provider reads,
+submissions, reservations, approvals, publications or model loads. A disabled
+monitor leaves the previous response unchanged. A failed monitor is isolated
+from the legacy inventory response (`status: rejected` or `unavailable`).
+This is a hook on checkpoint consultation, **not an autonomous background
+poller**: the current Phoenix client requests checkpoints through its existing
+inspection action; periodic checkpoint polling and UI projection are subsequent
+integration steps.
+
+The server-side profile opts in with `"evolution_monitor": {}` (registration,
+no evaluation plans). Optional deterministic planning uses the existing
+protocol and request contract. The evaluation mapping has exactly four keys: `spec` (the existing validated
+protocol JSON object, not a path or string), `target` (e.g. `marenostrum5`),
+`max_minutes` (e.g. 10), and `devices` (e.g. 4). Both permitted planning targets are metadata-only;
+no TPU or MN5 allocation is authorized.
+
+Only an operator with trusted local filesystem/database access can stage a
+reviewed descriptor through the existing offline CLI:
+
+```bash
+python -m services.training.evolution_cli stage-descriptor STUDIO_DB DESCRIPTOR.json
+```
+
+Use the canonical Studio DB configured in the profile. Descriptor fields are
+those of the existing checkpoint contract **except snapshot**; the monitor
+supplies the actual validated snapshot hash. The artifact digest must already be
+catalogued (canonical owner/locator remains ArtifactCatalog), and the designated
+attempt must have a confirmed scheduler receipt. The source of descriptor
+metadata is the trusted operator/physical owner; no automatic digest, purpose,
+tensor schema, architecture or parent inference from a filename or marker.
+Staging is content-idempotent by observation and immutable on conflict; there is
+no HTTP staging or approval endpoint. Corrections to conflicting staged metadata
+require a separately reviewed migration. The inbox retains the reviewed
+descriptor in the same SQLite database, not weights or artifact locations.
+
+At observation time the monitor reuses the v2 export validator and
+`evolution_ingest.reconcile`. A checkpoint with no reviewed descriptor or no
+managed runtime v1.1 evidence remains pending with a reason. The actual
+runtime's dataset, tokenizer, source and model-config digests must match; a
+missing source revision or a non-clean source worktree remains pending.
+Previously registered descriptors are replayable; later valid snapshots
+preserve the first immutable checkpoint identity and deterministic request IDs.
+For a recovered attempt, each monitored full-state descriptor must explicitly
+resume from the registered full-state checkpoint at the exact recorded parent
+attempt and recovery step. Missing registered parents remain pending; conflicting
+lineage is rejected. Other recovery schemes remain unsupported by the monitor.
+
+`POST /experiments/{id}/evolution/reconcile` explicitly backfills the existing
+bounded v2 snapshot across confirmed attempts, respecting the online policy.
+It accepts no descriptor, database path, protocol override or approval data
+from the request. Unavailable checkpoint inventories are distinguished from
+empty inventories. The legacy registry-export endpoint and canonical envelope
+are unchanged. Both monitor routes return registration, replay, pending and
+request IDs and prohibit submission/promotion. This is not physical integrity
+or execution evidence.
+
+The monitor serializes local reconciliation within one controller instance;
+registration and request writes are separately idempotent transactions.
+Retry after partial failure; multi-process writers and transactional promotion
+remain future gates. Existing limits (100 observed markers per attempt, 2000
+registered descriptors) remain applicable. Actual descriptor generation at the
+physical owner, automated runtime ingestion, periodic polling, private
+publication, real HPC/TPU evaluation and Phoenix visualization remain pending.
+CPU validation uses real HTTP routing/SQLite and simulated provider, including
+production factory wiring; no real accelerator, private registry or credentials.
