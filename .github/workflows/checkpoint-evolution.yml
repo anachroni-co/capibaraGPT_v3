@@ -3,6 +3,13 @@ on:
   pull_request:
     paths:
       - 'services/training/evolution*.py'
+      - 'services/training/api.py'
+      - 'services/training/app.py'
+      - 'services/training/authentication.py'
+      - 'services/training/local_database.py'
+      - 'requirements-training-api.txt'
+      - 'tests/evolution_api/**'
+      - 'scripts/evolution_api_mutations.py'
       - 'services/training/checkpoint_integrity.py'
       - 'services/training/artifact_catalog.py'
       - 'tests/checkpoint_integrity/**'
@@ -31,6 +38,13 @@ on:
     branches: [main, feat/checkpoint-evolution-engine, feat/checkpoint-evolution-runtime]
     paths:
       - 'services/training/evolution*.py'
+      - 'services/training/api.py'
+      - 'services/training/app.py'
+      - 'services/training/authentication.py'
+      - 'services/training/local_database.py'
+      - 'requirements-training-api.txt'
+      - 'tests/evolution_api/**'
+      - 'scripts/evolution_api_mutations.py'
       - 'services/training/checkpoint_integrity.py'
       - 'services/training/artifact_catalog.py'
       - 'tests/checkpoint_integrity/**'
@@ -63,7 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # Public source only. No external actions, credentials or ML packages.
+      # Public source only. No external actions, credentials or accelerator packages.
       - name: Fetch exact workflow commit
         shell: bash
         run: |
@@ -122,3 +136,13 @@ jobs:
         run: python3 -m unittest discover -s tests/evolution_cli -v
       - name: Registered CLI mutations
         run: python3 scripts/evolution_cli_mutations.py
+
+
+      - name: Install existing controller dependencies in isolated venv
+        run: |
+          python3 -m venv "$RUNNER_TEMP/evolution-api-venv"
+          "$RUNNER_TEMP/evolution-api-venv/bin/python" -m pip install -r requirements-training-api.txt
+      - name: Authenticated controller contract tests
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_api -v'
+      - name: Controller boundary mutations
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_api_mutations.py'

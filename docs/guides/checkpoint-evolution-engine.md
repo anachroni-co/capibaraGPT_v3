@@ -184,3 +184,36 @@ Instantiate `EvolutionRegistry` with the existing configured Studio SQLite path 
 
 ## Phase 4.3e.1 — operator CLI
 `python -m services.training.evolution_cli rank-registered STUDIO_DB PROTOCOL.json SELECTED.json` ranks the explicitly selected checkpoint-ID to bundle-digest mapping against active local journal approvals. Revoked or unapproved bundles fail closed; checkpoint and protocol identities must agree. Empty mapping selects no evidence. Legacy `rank` remains metadata preview only. This command is a local trusted-operator operation, not a promotion transaction: a later revocation invalidates the ranking for subsequent use; recheck before any composition or promotion. Registry and approval reads are separate snapshots, so concurrent writes require revalidation. Controller endpoints, authenticated operator UI, monitor hook and durable publication queue remain pending.
+
+## Phase 4.3e.2 — authenticated controller projections
+The production app factory injects `EvolutionView(store.path)` into the existing
+FastAPI application after canonical SQLite initialization. No additional process,
+database, token or heavyweight model dependency is required. Existing callers
+that do not inject the view receive HTTP 409 for these routes. The existing
+single-operator Bearer authentication covers both routes, including offline use.
+
+| Route | Local contract |
+|---|---|
+| GET /evolution/checkpoints?limit=50&offset=0 | Versioned page (1–100 rows), identity, declared purpose, descriptor, roots and active approved bundle digest/protocol/target summaries. No raw snapshots, private artifact paths, actor text or scheduler receipts. |
+| POST /evolution/rank | Body: exactly `protocol` (existing versioned protocol object) and `selected_bundles` (checkpoint SHA-256 to active bundle SHA-256 mapping). Up to 100 explicit selections. Response wraps strict ranking, including profiles, champions, Pareto, rejected, unevaluated and candidate pairs. |
+
+An empty explicit mapping ranks no evidence. The view reuses the strict
+registered ranking entry point and validates selection IDs and protocol; request
+bodies cannot supply a database path, raw evidence, approval allowlists or
+promotion flags. Authentication failure returns 401; invalid pagination,
+protocol or selection returns 422; unavailable view returns 409 and database
+failures return a redacted 503. Both successful responses explicitly deny
+submission and promotion authorization. No approval/revoke/dispatch endpoints are
+added, no remote calls are needed and no journal decisions are changed.
+Reads across registry and approval journals are not a transactional promotion
+snapshot: refresh and revalidate before any later action. Current lineage
+capacity is 2000 records; the 100 selected-bundle HTTP cap bounds candidate
+generation but does not enable chunked global Pareto ranking. Use the existing
+trusted CLI for larger offline research batches.
+
+Controller contract tests exercise real FastAPI routing and SQLite with the
+production factory and simulated/no remote transport. The existing CPU workflow
+installs the existing controller requirements in an isolated venv, then runs the
+controller tests and targeted mutations. No marketplace actions or private
+credentials are used. Real HPC/TPU evidence, monitor ingestion, Phoenix
+integration and transactional promotion remain outstanding.
