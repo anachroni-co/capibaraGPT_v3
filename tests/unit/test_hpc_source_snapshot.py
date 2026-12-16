@@ -8,7 +8,7 @@ from services.training.source_snapshot import build_source_snapshot, inspect_sou
 from services.training.native_inputs import NativeInputs
 from services.training.runtime_transfer import SourceTransfer, RuntimeTransferQueue, configured_runtime_queue
 from services.training.connectivity import Connectivity
-from test_hpc_runtime_transfer import FakeTransfer
+from tests.unit.test_hpc_runtime_transfer import FakeTransfer
 
 
 class SourceSnapshotTest(unittest.TestCase):
