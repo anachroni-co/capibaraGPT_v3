@@ -7,6 +7,8 @@ on:
       - 'services/training/artifact_catalog.py'
       - 'tests/checkpoint_integrity/**'
       - 'tests/checkpoint_restore/**'
+      - 'tests/checkpoint_numeric/**'
+      - 'scripts/checkpoint_numeric_mutations.py'
       - 'scripts/checkpoint_restore_mutations.py'
       - 'training/hpc/jax_checkpoint.py'
       - 'scripts/checkpoint_integrity_mutations.py'
@@ -21,6 +23,8 @@ on:
       - 'services/training/artifact_catalog.py'
       - 'tests/checkpoint_integrity/**'
       - 'tests/checkpoint_restore/**'
+      - 'tests/checkpoint_numeric/**'
+      - 'scripts/checkpoint_numeric_mutations.py'
       - 'scripts/checkpoint_restore_mutations.py'
       - 'training/hpc/jax_checkpoint.py'
       - 'scripts/checkpoint_integrity_mutations.py'
@@ -59,3 +63,8 @@ jobs:
         run: python3 -m unittest discover -s tests/checkpoint_restore -v
       - name: Restore contract mutations
         run: python3 scripts/checkpoint_restore_mutations.py
+
+      - name: Numeric inspection tests
+        run: python3 -m unittest discover -s tests/checkpoint_numeric -v
+      - name: Numeric inspection mutations
+        run: python3 scripts/checkpoint_numeric_mutations.py
