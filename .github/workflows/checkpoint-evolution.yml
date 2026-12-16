@@ -16,6 +16,8 @@ on:
       - 'tests/evolution_evidence/**'
       - 'tests/evolution_registry/**'
       - 'tests/evolution_ingest/**'
+      - 'tests/evolution_journal/**'
+      - 'scripts/evolution_journal_mutations.py'
       - 'scripts/evolution_ingest_mutations.py'
       - 'scripts/evolution_registry_mutations.py'
       - 'scripts/evolution_evidence_mutations.py'
@@ -38,6 +40,8 @@ on:
       - 'tests/evolution_evidence/**'
       - 'tests/evolution_registry/**'
       - 'tests/evolution_ingest/**'
+      - 'tests/evolution_journal/**'
+      - 'scripts/evolution_journal_mutations.py'
       - 'scripts/evolution_ingest_mutations.py'
       - 'scripts/evolution_registry_mutations.py'
       - 'scripts/evolution_evidence_mutations.py'
@@ -95,3 +99,8 @@ jobs:
         run: python3 -m unittest discover -s tests/evolution_ingest -v
       - name: Evolution ingest mutations
         run: python3 scripts/evolution_ingest_mutations.py
+
+      - name: Evidence journal tests
+        run: python3 -m unittest discover -s tests/evolution_journal -v
+      - name: Evidence journal mutations
+        run: python3 scripts/evolution_journal_mutations.py
