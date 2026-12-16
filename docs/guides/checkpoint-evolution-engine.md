@@ -152,3 +152,8 @@ Rejected evaluated checkpoints now expose failed gate/minimum reasons and the
 approved report digest, separately from unevaluated checkpoints. These are
 metadata checks, not physical verification or scheduler attestation. No remote
 submission or private registry publication is enabled by this change.
+
+### Runtime branch validation
+Resume monotonicity is tested across distinct attempts so observation uniqueness
+cannot mask a non-advancing resume. The CPU workflow also runs on the runtime
+branch. No remote compute is dispatched.

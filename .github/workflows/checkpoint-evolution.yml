@@ -7,7 +7,7 @@ on:
       - 'scripts/evolution_mutations.py'
       - '.github/workflows/checkpoint-evolution.yml'
   push:
-    branches: [main, feat/checkpoint-evolution-engine]
+    branches: [main, feat/checkpoint-evolution-engine, feat/checkpoint-evolution-runtime]
     paths:
       - 'services/training/evolution*.py'
       - 'tests/evolution/**'

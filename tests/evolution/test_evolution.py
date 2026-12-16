@@ -84,8 +84,9 @@ class EvolutionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             e.lineage([self.records[0], child])
         parent = dict(self.records[0], kind="full_state")
-        child = dict(child, parents=[e.checkpoint(parent)], step=1)
-        with self.assertRaises(ValueError):
+        # Distinct attempts isolate resume monotonicity from observation uniqueness.
+        child = dict(child, parents=[e.checkpoint(parent)], attempt=2, step=1)
+        with self.assertRaisesRegex(ValueError, "Invalid resume ancestry"):
             e.lineage([parent, child])
         child["step"] = 2
         e.lineage([parent, child])
