@@ -30,7 +30,7 @@ MUTANTS = {
     "historical_evidence": (D, 'cls.queue_state(db, request_id) != "LEGACY_EVIDENCE"', 'True'),
     "legacy_training_budget": (T, 'if self._legacy_evaluation_count(db):', 'if False:'),
     "legacy_budget_projection": (B, 'and not missing and not unaccounted_evaluations else None', 'and not missing else None'),
-    "scheduler_name": (S, 'name == expected_name', 'True'),
+    "scheduler_name": (S, 'rows[0][1] == expected_name', 'True'),
 }
 
 

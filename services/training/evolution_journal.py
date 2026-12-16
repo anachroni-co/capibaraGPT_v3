@@ -7,6 +7,13 @@ from services.training.evolution_registry import encode
 from services.training.evolution_evidence import verify_bundle
 
 
+def require_completed(db, request_id):
+    # The manual journal has no scheduler dependency until managed claims exist.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evolution_execution_claims'").fetchone():
+        from services.training.evolution_execution import require_completed as managed_gate
+        managed_gate(db, request_id)
+
+
 class EvidenceJournal:
     def __init__(self, path):
         self.path = str(path)
@@ -64,7 +71,9 @@ class EvidenceJournal:
             e.require(row is not None, "Unknown bundle")
             bundle = json.loads(row[0])
             e.require(e.digest(bundle) == ident, "Stored bundle mismatch")
-            self._load(db, bundle)
+            request_id, _ = self._load(db, bundle)
+            if decision == "approve":
+                require_completed(db, request_id)
             prior = db.execute("SELECT decision FROM evolution_decisions WHERE bundle=? ORDER BY sequence DESC LIMIT 1",
                                (ident,)).fetchone()
             e.require(decision != "revoke" or (prior and prior[0] == "approve"), "No active approval")
@@ -88,7 +97,8 @@ class EvidenceJournal:
             for ident, raw in rows:
                 bundle = json.loads(raw)
                 e.require(e.digest(bundle) == ident, "Stored bundle mismatch")
-                _, spec = self._load(db, bundle)
+                request_id, spec = self._load(db, bundle)
+                require_completed(db, request_id)
                 protocols[e.protocol(spec)] = spec
                 result[ident] = bundle
             return result, protocols

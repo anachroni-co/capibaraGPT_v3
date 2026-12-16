@@ -493,3 +493,66 @@ branch reconciliation must map the remaining main functions to the
 runtime integrity/restore modules and connect the scheduler observation
 to the confirmed runtime claim. Main is not modified, no migration is
 run on a real Studio database and no real HPC/TPU job is dispatched.
+
+## Phase 4.4c — terminal execution reconciliation (offline validation)
+
+The managed runtime now separates scheduler acknowledgement, terminal accounting,
+scientific evidence intake and independent approval. An operator must use an
+explicitly configured, trusted MN5 transport (same cluster as the reviewed
+deployment) and a scheduler ID obtained independently. The journal queries
+one exact allocation row via read-only `sacct -X`, checking the full request
+digest in the job name, job ID, terminal state, exit status, elapsed seconds
+and aggregate allocated GPUs. Missing/ambiguous/live accounting does not
+write anything. The older main accounting receipt format remains unchanged.
+
+Trusted controller Python interface (not an HTTP endpoint):
+```python
+from services.training.evolution_execution import ExecutionJournal
+
+# transport: existing trusted MN5 SSH transport, with correct deployment
+# connectivity permission explicitly enabled; never evaluator/user report data.
+journal = ExecutionJournal(runtime_db, transport)
+proof = journal.reconcile(request_digest, scheduler_job_id,
+                          actor=operator_identity, reason="Reviewed terminal accounting")
+# Local read of the verified observation (no scheduler call).
+observation = journal.status(request_digest)
+```
+
+A lost submit acknowledgement remains reserved and cannot be retried. After
+the original submit operation has finished, explicit reconciliation may attach
+a terminal job with the exact request name, provided it belongs to no training,
+recovery or other evaluation. The receipt and proof are stored in the same
+SQLite transaction, with identity and connectivity checked again after the
+scheduler read. Repeated identical terminal observations are idempotent;
+conflicting observations fail closed, never replace history. A failed
+allocation is recorded but cannot be approved. No auto-retry, cancellation,
+reservation refund, scheduler search or automatic promotion is introduced.
+
+GPU allocation seconds are elapsed seconds times allocated GPUs, **not**
+utilization, energy consumption, monetary billing or complete training
+consumption. BudgetView exposes observed evaluation jobs, GPU seconds and
+excess GPU minutes separately. Its cumulative charged budget includes the
+full original reservation plus any observed excess (rounded up in minutes).
+The compatible reserved_gpu_minutes field remains the conservative charge;
+original_reserved_gpu_minutes and charged_gpu_minutes distinguish the two.
+Shorter jobs never release reservations. Missing observation is not zero
+consumption. The job must be COMPLETED with 0:0, the requested device count
+and positive elapsed time within the reviewed maximum to qualify for review.
+
+An acknowledged evaluator bundle can be received before accounting arrives,
+but the controller will not approve or rank a managed bundle without matching
+eligible completion. Previously approved managed bundles without a proof
+fail closed during ranking; explicit revocation is still available.
+Manual/legacy bundles with no managed claim retain their pre-existing contract
+and are not represented as scheduler-attested. TPU allocation is not a
+terminal execution proof; managed TPU promotion remains disabled.
+
+No production adapter is configured by this phase. The new journal is a
+trusted local Python boundary; no unauthenticated API, live UI control or
+remote benchmark was added. Actual SLURM output on MN5 and multi-host TPU
+execution must be verified with access restored. Historical external bindings
+still require reviewed reconciliation; the draft branch remains separate from
+main pending the conflict review. Future work: bind staging/evaluator runtime
+identity to deployment-controlled transports, expose read-only operator status
+through the existing controller and UI, and validate a real small HPC job
+before enabling any real evaluation or checkpoint composition.

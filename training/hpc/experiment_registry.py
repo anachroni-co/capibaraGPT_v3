@@ -115,10 +115,17 @@ class ExperimentRegistry:
             query += " AND state='SUBMITTING'"
         return db.execute(query).fetchone()[0]
 
+    @staticmethod
+    def _evaluation_observed(db):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evolution_execution_observations'").fetchone():
+            return 0, 0, 0
+        return db.execute("""SELECT COUNT(*),COALESCE(SUM(allocated_gpu_seconds),0),
+            COALESCE(SUM(excess_gpu_minutes),0) FROM evolution_execution_observations""").fetchone()
+
     @classmethod
     def _used(cls, db):
         return cls._evaluation_used(db) + sum(db.execute(f"SELECT COALESCE(SUM(gpu_minutes),0) FROM {table}").fetchone()[0]
-                   for table in ("reservations", "recovery_reservations"))
+                   for table in ("reservations", "recovery_reservations")) + cls._evaluation_observed(db)[2]
 
     def reserve_recovery(self, plan, budget):
         """Reserve a successor conservatively. Does not authorize submission.

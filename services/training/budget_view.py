@@ -15,6 +15,7 @@ class BudgetView:
             used=self.registry._used(db)
             evaluation_reserved=self.registry._evaluation_used(db)
             evaluation_pending=self.registry._evaluation_used(db,pending=True)
+            observed, gpu_seconds, excess=self.registry._evaluation_observed(db)
             unaccounted_evaluations=self.registry._legacy_evaluation_count(db)
             missing=db.execute("""SELECT COUNT(*) FROM submissions s
                 WHERE NOT EXISTS (SELECT 1 FROM reservations r WHERE r.experiment_id=s.experiment_id)""").fetchone()[0]
@@ -33,10 +34,14 @@ class BudgetView:
                 WHERE s.job_id IS NULL""").fetchone()[0]
         total=p.total_gpu_minutes
         return {"total_gpu_minutes":total,"reserved_gpu_minutes":used,
+                "original_reserved_gpu_minutes":used-excess,"charged_gpu_minutes":used,
                 "remaining_gpu_minutes":max(0,total-used) if total is not None and not missing and not unaccounted_evaluations else None,
                 "over_budget":total is not None and used>total,
                 "unconfirmed_gpu_minutes":pending+evaluation_pending,
                 "evaluation_reserved_gpu_minutes":evaluation_reserved,
+                "evaluation_observed_jobs":observed,
+                "evaluation_observed_gpu_seconds":gpu_seconds if observed else None,
+                "evaluation_excess_gpu_minutes":excess,
                 "evaluation_unconfirmed_gpu_minutes":evaluation_pending,"legacy_unaccounted_jobs":missing,
                 "legacy_unaccounted_evaluations":unaccounted_evaluations,
                 "actual_consumed_gpu_minutes":None,"scope":"local_cumulative_reservations",

@@ -310,6 +310,13 @@ class DispatchTests(unittest.TestCase):
         ident, new = journal.receive(bundle)
         self.assertTrue(new)
         self.assertEqual(journal.approved(), {})
+        from services.training.evolution_execution import ExecutionJournal
+        with self.assertRaisesRegex(ValueError, "Verified successful"):
+            journal.decide(ident, "approve", actor="independent operator", reason="reviewed evidence")
+        transport = Mock()
+        transport.run.return_value = f"700|capibara-eval-{self.req}|COMPLETED|0:0|60|gres/gpu=4"
+        ExecutionJournal(self.path, transport).reconcile(self.req, "700", actor="op", reason="accounting")
+        self.assertEqual(journal.approved(), {})
         journal.decide(ident, "approve", actor="independent operator", reason="reviewed evidence")
         self.assertEqual(journal.approved(), {ident: bundle})
 

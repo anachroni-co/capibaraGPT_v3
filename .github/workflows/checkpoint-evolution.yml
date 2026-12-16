@@ -11,6 +11,9 @@ on:
       - 'training/hpc/cluster_config.py'
       - 'training/hpc/providers/google_tpu.py'
       - 'training/hpc/remote/slurm_client.py'
+      - 'tests/evolution_execution/**'
+      - 'scripts/evolution_execution_mutations.py'
+      - 'training/hpc/accounting.py'
       - 'tests/evolution_dispatch/**'
       - 'scripts/evolution_dispatch_mutations.py'
       - 'tests/evolution_consolidation/**'
@@ -65,6 +68,9 @@ on:
       - 'training/hpc/cluster_config.py'
       - 'training/hpc/providers/google_tpu.py'
       - 'training/hpc/remote/slurm_client.py'
+      - 'tests/evolution_execution/**'
+      - 'scripts/evolution_execution_mutations.py'
+      - 'training/hpc/accounting.py'
       - 'tests/evolution_dispatch/**'
       - 'scripts/evolution_dispatch_mutations.py'
       - 'tests/evolution_consolidation/**'
@@ -212,3 +218,9 @@ jobs:
         run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_consolidation -v'
       - name: Consolidation boundary mutations
         run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_consolidation_mutations.py'
+
+
+      - name: Terminal execution reconciliation tests
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_execution -v'
+      - name: Terminal execution boundary mutations
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_execution_mutations.py'
