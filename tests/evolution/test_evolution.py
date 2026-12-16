@@ -142,6 +142,26 @@ class EvolutionTests(unittest.TestCase):
         self.evidence.pop(self.ids[1])
         self.assertIn(self.ids[1], self.rank()["unevaluated"])
 
+    def test_artifact_alias_rejected(self):
+        alias = dict(self.records[1], artifact=self.records[0]["artifact"])
+        with self.assertRaisesRegex(ValueError, "Duplicate artifact"):
+            e.lineage([self.records[0], alias])
+
+    def test_conflicting_observation_rejected(self):
+        alias = dict(self.records[1], artifact="9"*64, purposes=["science"])
+        with self.assertRaisesRegex(ValueError, "Conflicting checkpoint"):
+            e.lineage(self.records + [alias])
+
+    def test_rejection_audit(self):
+        report = self.evidence[self.ids[1]]["report"]
+        report["integrity_ok"] = False
+        report["scores"]["code"] = 49
+        result = self.rank()
+        self.assertEqual(result["rejected"][self.ids[1]],
+                         {"reasons": ["integrity_ok", "minimum:code"], "report": e.digest(report)})
+        self.assertNotIn(self.ids[1], result["unevaluated"])
+        self.assertNotIn(self.ids[1], result["cohorts"][0]["profiles"])
+
     def test_protocol_and_target_isolation(self):
         entry = self.evidence[self.ids[1]]
         entry["request"] = e.request(self.ids[1], self.records[1], self.spec, "google_tpu", 10, 4)

@@ -8,6 +8,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MUTANTS = {
+    "artifact alias": ('record["artifact"] not in artifacts', 'True'),
+    "observation conflict": ('observation not in observations', 'True'),
+    "rejection audit": ('rejected[ident] = {"reasons": reasons, "report": digest(report)}', 'pass'),
     "parent existence": ('require(ident in nodes, "Unknown parent")', 'require(True, "Unknown parent")'),
     "snapshot identity": ('runtime["model_config_sha256"] == record["config"]', 'True'),
     "resume step": ('node["step"] > parent["step"]', 'node["step"] >= parent["step"]'),
@@ -52,7 +55,7 @@ def run():
             # compilation or test discovery failures never count as a killed mutant.
             if result.returncode == 0:
                 survived.append(name)
-            elif "Ran 12 tests" not in result.stderr or "Failed to import test module" in result.stderr:
+            elif "Ran 15 tests" not in result.stderr or "Failed to import test module" in result.stderr:
                 raise RuntimeError(result.stderr)
             else:
                 print(f"KILLED: {name}")

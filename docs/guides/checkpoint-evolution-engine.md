@@ -142,3 +142,13 @@ python3 scripts/evolution_mutations.py
 Targeted mutants exercise provenance, lineage, trust, integrity/numeric/regression
 gates, minimum score, Pareto strictness, compatibility, and request binding.
 These synthetic tests are not model benchmarks, fuzz coverage or accelerator tests.
+
+## Phase 4a — identity and rejection audit
+Within one ranking batch, a physical artifact digest may appear only once and a
+logical observation (experiment, attempt, step, kind) may have only one descriptor.
+Resolve repeated snapshots to one reviewed descriptor before ranking; do not
+silently pick a winner. Different storage kinds remain distinct observations.
+Rejected evaluated checkpoints now expose failed gate/minimum reasons and the
+approved report digest, separately from unevaluated checkpoints. These are
+metadata checks, not physical verification or scheduler attestation. No remote
+submission or private registry publication is enabled by this change.

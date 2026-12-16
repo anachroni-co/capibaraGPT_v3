@@ -100,9 +100,16 @@ def lineage(records):
     """Build derived DAG from immutable descriptors; missing ancestry fails closed."""
     require(type(records) is list and len(records) <= 2000, "Invalid registry batch")
     nodes = {}
+    artifacts = set()
+    observations = set()
     for record in records:
         ident = checkpoint(record)
         require(ident not in nodes, "Duplicate checkpoint")
+        require(record["artifact"] not in artifacts, "Duplicate artifact identity")
+        observation = (record["experiment"], record["attempt"], record["step"], record["kind"])
+        require(observation not in observations, "Conflicting checkpoint observation")
+        artifacts.add(record["artifact"])
+        observations.add(observation)
         nodes[ident] = record
     roots = {}
     visiting = set()
@@ -209,10 +216,17 @@ def selection(records, spec, evidence, trusted_digests, snapshots):
         require(node["snapshot"] in snapshots, "Missing existing registry snapshot")
         from_snapshot(node, snapshots[node["snapshot"]])
     cohorts = defaultdict(dict)
+    rejected = {}
     for ident, entry in evidence.items():
         require(ident in nodes, "Unknown evaluated checkpoint")
         fields(entry, "request report")
         result = evaluate(ident, nodes[ident], spec, entry["request"], entry["report"], trusted_digests)
+        if not result["eligible"]:
+            report = entry["report"]
+            reasons = [key for key in ("integrity_ok", "finite_ok", "regression_ok") if not report[key]]
+            reasons.extend("minimum:" + k for k in sorted(spec["objectives"])
+                           if result["scores"][k] < spec["objectives"][k]["minimum"])
+            rejected[ident] = {"reasons": reasons, "report": digest(report)}
         if result["eligible"]:
             n = nodes[ident]
             cohort = (n["architecture"], n["parameters"], n["config"], n["tokenizer"],
@@ -235,4 +249,5 @@ def selection(records, spec, evidence, trusted_digests, snapshots):
         output.append({"cohort": cohort, "champions": champions, "pareto": pareto,
                        "profiles": results, "candidates": candidates})
     return {"protocol": protocol(spec), "cohorts": output,
+            "rejected": rejected,
             "unevaluated": sorted(set(nodes) - set(evidence))}
