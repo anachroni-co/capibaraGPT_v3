@@ -15,6 +15,7 @@ from .budget_view import BudgetView
 from .accounting_journal import AccountingJournal
 from .hpc_profile_view import HPCProfileView
 from .managed_datasets import ManagedDatasets
+from .native_inputs import NativeInputs
 from .dataset_lifecycle import DatasetLifecycle
 from .dataset_transfer import DatasetTransfer
 from .dataset_queue import DatasetQueue
@@ -44,7 +45,7 @@ def app_factory():
     return create_app(token=os.environ["CAPIBARA_TRAINING_TOKEN"],
         store=store, profile=profile,
         datasets=cfg.get("datasets",{}), managed_datasets=managed, dataset_lifecycle=lifecycle, dataset_queue=DatasetQueue(lifecycle) if lifecycle else None,
-        connectivity=connectivity, cpu_queue=configured_cpu_queue(cfg,ledger,catalog), atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
+        connectivity=connectivity, native_inputs=NativeInputs(store.path), cpu_queue=configured_cpu_queue(cfg,ledger,catalog), atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
         sync_outbox=outbox, publication_service=publication, budget_view=BudgetView(registry,profile), accounting_journal=AccountingJournal(store.path),
         profile_view=HPCProfileView(profile,transport,cfg.get("datasets",{}),
             transfer_transport=transfer_transport, transfer_root=cfg.get("managed_dataset_root")),

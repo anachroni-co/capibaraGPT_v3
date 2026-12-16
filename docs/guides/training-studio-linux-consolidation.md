@@ -26,6 +26,7 @@ Status: work in progress. This document is the acceptance checklist for the next
 Reuse the existing managed datasets pipeline and the [transfer roadmap](training-hpc-transfer-roadmap.md).
 - [x] Add read-only dedicated transfer-alias identity and configured dataset-root permission diagnostics via the existing guarded OpenSSH transport. No login fallback for diagnostics; require canonical root and report quota unverified.
 - [ ] Verify actual endpoint and per-account quota evidence; extend approved roots for other transfer classes.
+- [x] Native Runtime menu selects a wheelhouse folder, validates its manifest and records the opaque approved identity in the existing SQLite native input catalog. No browser path registration or file copy; changes require a new selection.
 - [ ] Add explicit upload/download for pinned source, datasets, runtime packages and completed checkpoints; use native input selection where supported.
 - [ ] Integrate queue, progress, cancellation/reconciliation and checksum receipts. Stage before publication; reject traversal, symlink escapes, overwrite and unapproved roots. No automatic retries of ambiguous operations.
 - [ ] Exercise interruption, quota exhaustion, hash mismatch and offline behavior.
@@ -61,5 +62,5 @@ The utility refuses links, duplicate distributions, mismatched wheel metadata,
 non-wheel files and missing candidate versions; it does not authenticate publishers
 or verify target ABI, full dependency closure, CUDA compatibility or actual installation.
 Do not install from an unverified source. No remote installation or transfer is
-performed by this utility. Native selector, transfer receipts, approved remote
+performed by this utility. Transfer receipts, approved remote
 environment creation and actual smoke remain separate gates.

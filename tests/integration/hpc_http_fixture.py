@@ -10,6 +10,7 @@ from services.training.sync_outbox import SyncOutbox
 from services.training.budget_view import BudgetView
 from training.hpc.experiment_registry import ExperimentRegistry
 from services.training.runtime_evidence import RuntimeEvidenceStore
+from services.training.native_inputs import NativeInputs
 from services.training.hpc_profile_view import HPCProfileView, _CANDIDATE_PACKAGES
 
 
@@ -79,5 +80,6 @@ def app_factory():
                       store=ExperimentStore(db), profile=profile,
                       datasets={"ci-corpus": "/simulated/tokens"},
                       provider_factory=lambda _: SimulatedProvider(), enable_remote_resume=True,
+                      native_inputs=NativeInputs(db),
                       profile_view=HPCProfileView(profile, SimulatedModuleTransport(), {}),
                       budget_view=BudgetView(ExperimentRegistry(db),profile), sync_outbox=SyncOutbox(db), runtime_evidence=RuntimeEvidenceStore(db))

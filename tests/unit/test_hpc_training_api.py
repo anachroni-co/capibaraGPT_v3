@@ -176,3 +176,19 @@ def test_runtime_inventory_requires_auth_and_online(tmp_path):
     assert not result.json()["runtime_verified"]
     transport.run.assert_called_once()
     provider.submit.assert_not_called()
+
+
+def test_wheelhouse_catalog_is_local_authenticated_and_path_free(tmp_path):
+    from services.training.native_inputs import NativeInputs
+    from services.training.connectivity import Connectivity
+    profile = ClusterConfig("acct", "acc", "qos", "/repo", "/venv/python", "/runs", 2, 60, 16, 128)
+    store = ExperimentStore(tmp_path / "db")
+    native = NativeInputs(store.path)
+    app = create_app(token="x"*40, store=store, profile=profile, datasets={},
+                     provider_factory=lambda _: Mock(name="provider"), native_inputs=native,
+                     connectivity=Connectivity(store.path))
+    client = TestClient(app)
+    assert client.get("/runtime/wheelhouses").status_code == 401
+    client.headers["Authorization"] = "Bearer " + "x"*40
+    assert client.get("/runtime/wheelhouses").json() == {"enabled": True, "wheelhouses": []}
+    assert client.post("/runtime/wheelhouses", json={"path": "/private"}).status_code == 405

@@ -71,3 +71,39 @@ class RuntimeWheelhouseTest(unittest.TestCase):
             alias.symlink_to(self.root, target_is_directory=True)
             with self.assertRaisesRegex(ValueError, "canonical"):
                 build_manifest(alias)
+
+
+class NativeWheelhouseTest(unittest.TestCase):
+    def setUp(self):
+        RuntimeWheelhouseTest.setUp(self)
+
+    # Exercise the existing native input authority, including restart.
+    def test_registered_wheelhouse_is_an_opaque_immutable_input(self):
+        from services.training.native_inputs import NativeInputs
+        with tempfile.TemporaryDirectory() as state:
+            path = Path(state) / "studio.db"
+            inputs = NativeInputs(path)
+            ident = inputs.register("wheelhouse", [str(self.root)])[0]
+            self.assertTrue(ident.startswith("native-wheelhouse-"))
+            self.assertEqual(inputs.register("wheelhouse", [str(self.root)]), [ident])
+            reopened = NativeInputs(path)
+            rows = reopened.wheelhouses()
+            self.assertEqual(rows[0]["id"], ident)
+            self.assertNotIn(str(self.root), str(rows))
+            directory, manifest = reopened.approved_wheelhouse(ident)
+            self.assertEqual(directory, self.root)
+            self.assertEqual(manifest["manifest_sha256"], rows[0]["manifest_sha256"])
+            make_wheel(self.root, "extra", "1.0")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                reopened.approved_wheelhouse(ident)
+            with self.assertRaisesRegex(ValueError, "Unknown"):
+                reopened.approved_wheelhouse("/private/path")
+
+    def test_requires_single_directory(self):
+        from services.training.native_inputs import NativeInputs
+        with tempfile.TemporaryDirectory() as state:
+            inputs = NativeInputs(Path(state) / "db")
+            for paths in ([], [str(self.root), str(self.root)], [str(self.root / "jax-0.4.38-py3-none-any.whl")]):
+                with self.assertRaises(ValueError):
+                    inputs.register("wheelhouse", paths)
+            self.assertEqual(inputs.wheelhouses(), [])

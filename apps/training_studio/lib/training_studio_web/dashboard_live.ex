@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, runtime_wheelhouses: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
     {:ok, if(connected?(socket), do: socket |> refresh() |> load_connectivity(), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -227,6 +227,12 @@ defmodule TrainingStudioWeb.DashboardLive do
     else
       {:noreply, socket |> assign(hpc_transfer_diagnostics: nil, hpc_error: nil)
         |> start_remote(:hpc_transfer_diagnostics, :post, "/hpc/transfer-diagnostics")}
+    end
+  end
+  def handle_event("runtime_wheelhouses", _, socket) do
+    case ApiClient.request(:get, "/runtime/wheelhouses") do
+      {:ok, result} -> {:noreply, assign(socket, runtime_wheelhouses: result, hpc_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, runtime_wheelhouses: nil, hpc_error: e)}
     end
   end
   def handle_event("hpc_runtime_inventory", _, socket) do
@@ -649,6 +655,17 @@ defmodule TrainingStudioWeb.DashboardLive do
             </tr></tbody>
           </table>
           <p>Inventario de metadatos: no importa JAX, no instala paquetes, no verifica GPU ni autoriza entrenamientos.</p>
+        </div>
+        <button phx-click="runtime_wheelhouses">Consultar wheelhouses autorizados</button>
+        <div :if={@runtime_wheelhouses} id="runtime-wheelhouses">
+          <h3>Paquetes del runtime</h3>
+          <p>En el menú nativo Runtime, selecciona una carpeta de wheels. Se registra su huella sin copiar archivos.</p>
+          <p :if={!@runtime_wheelhouses["enabled"]}>Selección local no disponible.</p>
+          <p :if={@runtime_wheelhouses["wheelhouses"] == []}>No hay wheelhouses autorizados.</p>
+          <article :for={item <- @runtime_wheelhouses["wheelhouses"]}>
+            <p>SHA-256: <%= item["manifest_sha256"] %></p>
+            <p><%= item["size_bytes"] %> bytes · Selección registrada (no transferida)</p>
+          </article>
         </div>
         <button phx-click="hpc_transfer_diagnostics" disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}>Diagnosticar servidor de transferencias</button>
         <div :if={@hpc_transfer_diagnostics} id="hpc-transfer-diagnostics">
