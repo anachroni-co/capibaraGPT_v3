@@ -366,7 +366,7 @@ target-specific EvaluationAdapter; an unconfigured target fails closed.
    claimed only once; an existing evidence bundle or unresolved same-target
    claim prevents re-execution. A new protocol/request identity is necessary
    for a new independent evaluation.
-4. The durable `evolution_dispatches` row records the plan, requested
+4. The durable `evolution_execution_claims` row records the plan, requested
    accelerator-minutes, actor, reason, timestamps and SUBMITTING state **before**
    invoking submit. MN5 reservations are included in the existing training and
    recovery cumulative GPU budget, so neither training nor evaluation can
@@ -395,3 +395,18 @@ Next gates: a real read-only MN5 evaluator preflight and deterministic runner,
 scheduler reconciliation/completion and bounded result retrieval, actual
 independent benchmark/restore evidence, followed by a TPU-specific runner
 and hardware verification. No production dispatch until these gates pass.
+
+### Cross-branch compatibility gate
+
+The current main branch independently contains an advisory EvaluationQueue,
+EvolutionStore external job bindings (`evolution_dispatches`) and scheduler
+accounting observations. They are complementary, not a submission adapter.
+Do not recreate that queue or scheduler attestation here. This branch stores
+only pre-submission claims in the distinct `evolution_execution_claims` table.
+The runtime registry checkpoint schema includes a snapshot column not present
+in main's EvolutionStore schema. Dispatch initialization rejects an incompatible
+registry before creating any journal; existing external binding rows block
+dispatch until their commitments are reconciled. A reviewed migration and
+API/CLI/schema reconciliation (including benchmark manifest dataset
+capabilities, queue cancellation and scheduler accounting) is required before
+consolidation. No automatic import, budget release, or merge into main.

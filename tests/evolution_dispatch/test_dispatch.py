@@ -342,3 +342,24 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate scheduler acknowledgement"):
             self.send(self.req2)
         self.assertEqual(self.dispatcher.status(self.req2)["state"], "SUBMITTING")
+
+    def test_incompatible_main_schema_no_writes(self):
+        path = self.path.parent / "legacy.db"
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE evolution_checkpoints (id TEXT PRIMARY KEY, artifact TEXT, descriptor TEXT)")
+            db.execute("CREATE TABLE evolution_dispatches (id TEXT PRIMARY KEY, target TEXT, job_id TEXT, payload TEXT)")
+        with self.assertRaisesRegex(ValueError, "reviewed migration"):
+            EvaluationDispatch(path)
+        with sqlite3.connect(path) as db:
+            names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertEqual(names, {"evolution_checkpoints", "evolution_dispatches"})
+
+    def test_external_binding_blocks_claim(self):
+        plan = self.dispatcher.preview(self.req)
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE evolution_dispatches (id TEXT PRIMARY KEY, target TEXT, job_id TEXT, payload TEXT)")
+            db.execute("INSERT INTO evolution_dispatches VALUES ('binding','marenostrum5','100','{}')")
+        with self.assertRaisesRegex(ValueError, "External evaluation bindings"):
+            self.dispatcher.dispatch(self.req, plan.digest, actor="op", reason="review")
+        self.gpu_adapter.submit.assert_not_called()
+        self.assertIsNone(self.dispatcher.status(self.req))

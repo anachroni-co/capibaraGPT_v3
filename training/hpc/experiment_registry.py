@@ -91,18 +91,18 @@ class ExperimentRegistry:
 
     @staticmethod
     def _has_evaluations(db):
-        return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evolution_dispatches'").fetchone() is not None
+        return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evolution_execution_claims'").fetchone() is not None
 
     @classmethod
     def _evaluation_owns(cls, db, ident):
         return cls._has_evaluations(db) and db.execute(
-            "SELECT 1 FROM evolution_dispatches WHERE target='marenostrum5' AND job_id=?", (ident,)).fetchone() is not None
+            "SELECT 1 FROM evolution_execution_claims WHERE target='marenostrum5' AND job_id=?", (ident,)).fetchone() is not None
 
     @classmethod
     def _evaluation_used(cls, db, pending=False):
         if not cls._has_evaluations(db):
             return 0
-        query = "SELECT COALESCE(SUM(accelerator_minutes),0) FROM evolution_dispatches WHERE target='marenostrum5'"
+        query = "SELECT COALESCE(SUM(accelerator_minutes),0) FROM evolution_execution_claims WHERE target='marenostrum5'"
         if pending:
             query += " AND state='SUBMITTING'"
         return db.execute(query).fetchone()[0]

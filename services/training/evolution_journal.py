@@ -29,8 +29,8 @@ class EvidenceJournal:
         e.require(job == bundle["request"], "Stored request mismatch")
         # Dispatch-managed requests must use their persisted scheduler receipt.
         # Older manually imported evidence remains supported only if no dispatch exists.
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evolution_dispatches'").fetchone():
-            receipt = db.execute("SELECT state,target,job_id FROM evolution_dispatches WHERE request_id=?",
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evolution_execution_claims'").fetchone():
+            receipt = db.execute("SELECT state,target,job_id FROM evolution_execution_claims WHERE request_id=?",
                                  (request_id,)).fetchone()
             if receipt is not None:
                 e.require(receipt == ("SUBMITTED", job["target"], bundle["report"]["job_id"]),

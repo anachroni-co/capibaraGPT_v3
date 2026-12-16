@@ -11,6 +11,7 @@ DISPATCH = "services/training/evolution_dispatch.py"
 REGISTRY = "training/hpc/experiment_registry.py"
 JOURNAL = "services/training/evolution_journal.py"
 MUTANTS = {
+    "external_bindings": (DISPATCH, 'db.execute("SELECT 1 FROM evolution_dispatches LIMIT 1").fetchone() is None', 'True'),
     "request_digest": (DISPATCH, 'e.digest(request) == request_id', 'True'),
     "full_state": (DISPATCH, 'node["kind"] == "full_state"', 'True'),
     "physical_owner": (DISPATCH, 'artifact["owner"] == "gpfs"', 'True'),
@@ -19,7 +20,7 @@ MUTANTS = {
     "confirmation": (DISPATCH, 'plan.digest == expected_plan_digest', 'True'),
     "claim_revalidation": (DISPATCH, 'self._plan(db, request_id) == plan', 'True'),
     "online_transaction": (DISPATCH, 'db.execute("SELECT remote_enabled FROM connectivity_policy WHERE id=1").fetchone()\n                      == (1,)', 'True'),
-    "uncertain": (DISPATCH, 'db.execute("SELECT 1 FROM evolution_dispatches WHERE target=? AND state=\'SUBMITTING\'",\n                                 (target.value,)).fetchone() is None', 'True'),
+    "uncertain": (DISPATCH, 'db.execute("SELECT 1 FROM evolution_execution_claims WHERE target=? AND state=\'SUBMITTING\'",\n                                 (target.value,)).fetchone() is None', 'True'),
     "cumulative": (DISPATCH, 'used + units <= budget', 'True'),
     "receipt_provider": (DISPATCH, 'ref.provider == target.value', 'True'),
     "existing_evidence": (DISPATCH, 'db.execute("SELECT 1 FROM evolution_bundles WHERE request_id=?",\n                             (request_id,)).fetchone() is None', 'True'),
@@ -46,7 +47,7 @@ def run():
                                   capture_output=True, text=True, timeout=30)
 
         baseline = test()
-        if baseline.returncode or "Ran 23 tests" not in baseline.stderr:
+        if baseline.returncode or "Ran 25 tests" not in baseline.stderr:
             raise RuntimeError(baseline.stdout + baseline.stderr)
         for name, (path, old, new) in MUTANTS.items():
             source = sources[path]
@@ -57,7 +58,7 @@ def run():
             (root / path).write_text(mutated)
             try:
                 result = test()
-                if not result.returncode or "Ran 23 tests" not in result.stderr or "Failed to import" in result.stderr:
+                if not result.returncode or "Ran 25 tests" not in result.stderr or "Failed to import" in result.stderr:
                     raise RuntimeError("Survived or invalid: " + name + "\n" + result.stderr)
                 print("KILLED:", name, flush=True)
             finally:

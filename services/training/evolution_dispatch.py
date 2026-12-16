@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 import json
 import re
 import sqlite3
+from pathlib import Path
 from typing import Protocol
 
 from services.training import evolution as e
@@ -60,6 +61,16 @@ class EvaluationDispatch:
     """
     def __init__(self, path, *, adapters=None, mn5=None, tpu=None):
         self.path = str(path)
+        # Main has a separate external-binding journal and a different checkpoint
+        # schema. Never silently adopt it or introduce tables into that database.
+        e.require(Path(self.path).is_file(), "Existing runtime registry required")
+        with closing(sqlite3.connect(self.path)) as db:
+            checkpoint_columns = {r[1] for r in db.execute("PRAGMA table_info(evolution_checkpoints)")}
+            request_columns = {r[1] for r in db.execute("PRAGMA table_info(evolution_requests)")}
+            e.require(checkpoint_columns == {"id", "artifact", "descriptor", "snapshot"}
+                      and request_columns == {"id", "checkpoint", "payload", "protocol"},
+                      "Incompatible evolution registry; reviewed migration required")
+            self._no_external_bindings(db)
         self.policy = Connectivity(path)
         self.registry = ExperimentRegistry(path)
         EvidenceJournal(path)
@@ -69,7 +80,7 @@ class EvaluationDispatch:
         e.require(mn5 is None or isinstance(mn5, ClusterConfig), "Invalid MN5 profile")
         e.require(tpu is None or isinstance(tpu, TPUProfile), "Invalid TPU profile")
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("""CREATE TABLE IF NOT EXISTS evolution_dispatches (
+            db.execute("""CREATE TABLE IF NOT EXISTS evolution_execution_claims (
                 request_id TEXT PRIMARY KEY, target TEXT NOT NULL,
                 plan_digest TEXT NOT NULL, payload TEXT NOT NULL,
                 accelerator_minutes INTEGER NOT NULL CHECK(accelerator_minutes > 0),
@@ -117,8 +128,15 @@ class EvaluationDispatch:
             "deployment": e.digest(asdict(profile)), "cumulative_budget": budget}))
 
     @staticmethod
-    def _unclaimed(db, request_id):
-        e.require(db.execute("SELECT 1 FROM evolution_dispatches WHERE request_id=?",
+    def _no_external_bindings(db):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evolution_dispatches'").fetchone():
+            e.require(db.execute("SELECT 1 FROM evolution_dispatches LIMIT 1").fetchone() is None,
+                      "External evaluation bindings require budget reconciliation")
+
+    @classmethod
+    def _unclaimed(cls, db, request_id):
+        cls._no_external_bindings(db)
+        e.require(db.execute("SELECT 1 FROM evolution_execution_claims WHERE request_id=?",
                              (request_id,)).fetchone() is None, "Evaluation already claimed")
         e.require(db.execute("SELECT 1 FROM evolution_bundles WHERE request_id=?",
                              (request_id,)).fetchone() is None, "Existing evidence requires a new request identity")
@@ -163,7 +181,7 @@ class EvaluationDispatch:
                       == (1,), "Remote operations disabled")
             e.require(self._plan(db, request_id) == plan, "Reviewed plan changed during claim")
             self._unclaimed(db, request_id)
-            e.require(db.execute("SELECT 1 FROM evolution_dispatches WHERE target=? AND state='SUBMITTING'",
+            e.require(db.execute("SELECT 1 FROM evolution_execution_claims WHERE target=? AND state='SUBMITTING'",
                                  (target.value,)).fetchone() is None, "Uncertain evaluation requires reconciliation")
             if target == Target.MARENOSTRUM5:
                 legacy = db.execute("""SELECT COUNT(*) FROM submissions s WHERE NOT EXISTS
@@ -172,9 +190,9 @@ class EvaluationDispatch:
                 used = self.registry._used(db)
             else:
                 used = db.execute("""SELECT COALESCE(SUM(accelerator_minutes),0)
-                    FROM evolution_dispatches WHERE target=?""", (target.value,)).fetchone()[0]
+                    FROM evolution_execution_claims WHERE target=?""", (target.value,)).fetchone()[0]
             e.require(used + units <= budget, "Cumulative evaluation budget exceeded")
-            db.execute("""INSERT INTO evolution_dispatches
+            db.execute("""INSERT INTO evolution_execution_claims
                 (request_id,target,plan_digest,payload,accelerator_minutes,state,actor,reason)
                 VALUES (?,?,?,?,?,'SUBMITTING',?,?)""",
                 (request_id,target.value,plan.digest,plan.payload,units,actor,reason))
@@ -193,9 +211,9 @@ class EvaluationDispatch:
                 db.execute("SELECT 1 FROM submissions WHERE job_id=?", (ref.scheduler_id,)).fetchone() or
                 db.execute("SELECT 1 FROM recovery_receipts WHERE job_id=?", (ref.scheduler_id,)).fetchone()
             ), "Scheduler job already registered for training")
-            e.require(db.execute("SELECT 1 FROM evolution_dispatches WHERE target=? AND job_id=?",
+            e.require(db.execute("SELECT 1 FROM evolution_execution_claims WHERE target=? AND job_id=?",
                        (target.value, ref.scheduler_id)).fetchone() is None, "Duplicate scheduler acknowledgement")
-            e.require(db.execute("""UPDATE evolution_dispatches SET state='SUBMITTED',job_id=?,
+            e.require(db.execute("""UPDATE evolution_execution_claims SET state='SUBMITTED',job_id=?,
                       confirmed_at=CURRENT_TIMESTAMP WHERE request_id=? AND state='SUBMITTING'
                       AND plan_digest=?""", (ref.scheduler_id, request_id, plan.digest)).rowcount == 1,
                       "Missing evaluation claim")
@@ -207,6 +225,6 @@ class EvaluationDispatch:
         with closing(sqlite3.connect(self.path)) as db, db:
             db.row_factory = sqlite3.Row
             row = db.execute("""SELECT request_id,target,plan_digest,accelerator_minutes,state,
-                  job_id,claimed_at,confirmed_at FROM evolution_dispatches WHERE request_id=?""",
+                  job_id,claimed_at,confirmed_at FROM evolution_execution_claims WHERE request_id=?""",
                   (request_id,)).fetchone()
         return dict(row) if row else None
