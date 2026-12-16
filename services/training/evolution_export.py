@@ -38,3 +38,32 @@ def export_evolution(path, experiment):
     raw = json.dumps(payload,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode()
     e.require(len(raw)<=1024*1024,"Evolution export exceeds byte budget")
     return {"payload":payload,"sha256":e.digest(payload)}
+
+
+def publish_evolution(path, experiment, registry, *, reviewed_digest, allow_create=False):
+    """Explicit reviewed publication using existing GitHubRegistry transport.
+
+    Recompute export from local journal; never accept arbitrary remote payload.
+    A retry with allow_create=False only reconciles already published bytes.
+    """
+    import base64
+    e.hex_id(reviewed_digest)
+    e.require(type(allow_create) is bool, "Invalid creation policy")
+    item = export_evolution(path, experiment)
+    e.require(item["sha256"] == reviewed_digest, "Reviewed export changed")
+    raw = json.dumps(item["payload"],sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode()
+    remote_path = f"experiments/{experiment}/evolution/{reviewed_digest}.json"
+    registry.verify_destination()
+    commit = registry._read_at_head(remote_path, raw)
+    if commit is None:
+        e.require(allow_create, "No matching remote evolution export")
+        response = registry._request("PUT","/contents/"+remote_path,json={
+            "message":"registry: publish evolution "+reviewed_digest,
+            "content":base64.b64encode(raw).decode("ascii"),"branch":"main"})
+        if response.status_code not in (200,201,409,422):
+            response.raise_for_status()
+        registry.verify_destination()
+        commit = registry._read_at_head(remote_path, raw)
+        e.require(commit is not None, "Evolution publication not verified")
+    e.hex_id(commit,40)
+    return {"sha256":reviewed_digest,"remote_commit":commit}
