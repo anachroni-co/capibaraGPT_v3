@@ -213,7 +213,8 @@ trusted CLI for larger offline research batches.
 
 Controller contract tests exercise real FastAPI routing and SQLite with the
 production factory and simulated/no remote transport. The existing CPU workflow
-installs the existing controller requirements in an isolated venv, then runs the
+installs the existing controller requirements (binary wheels only) in an isolated
+CPython 3.12 venv from the hosted runner, then runs the
 controller tests and targeted mutations. No marketplace actions or private
 credentials are used. Real HPC/TPU evidence, monitor ingestion, Phoenix
 integration and transactional promotion remain outstanding.
