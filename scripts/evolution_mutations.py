@@ -35,6 +35,10 @@ STORE_MUTANTS = {
     "receipt integrity": ('e.digest(payload) == receipt', 'True'),
     "receipt ambiguity": ('and ident not in evidence', 'and True'),
     "verified ranking gate": ('if i in verified}', 'if True}'),
+    "scheduler ranking gate": ('if i in scheduler_verified}', 'if True}'),
+    "scheduler receipt uniqueness": ('existing[0] == receipt', 'True'),
+    "dispatch immutable binding": ('previous == (digest, canonical(binding))', 'True'),
+    "scheduler observation integrity": ('e.digest(proof) == ident', 'True'),
     "ranking integrity": ('e.digest(payload) == ident', 'True'),
 }
 
@@ -64,12 +68,22 @@ NATIVE_MUTANTS = {
 }
 
 
+SCHEDULER_MUTANTS = {
+    "scheduler exact job": ('ident == scheduler_id', 'True'),
+    "scheduler exact request": ('name == expected_name', 'True'),
+    "scheduler terminal state": ('state == "COMPLETED" and exit_code == "0:0"', 'exit_code == "0:0"'),
+    "scheduler exit code": ('state == "COMPLETED" and exit_code == "0:0"', 'state == "COMPLETED"'),
+    "scheduler provider": ('job["target"] == "marenostrum5"', 'True'),
+    "scheduler dispatch binding": ('binding == expected', 'True'),
+}
+
+
 def run():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         dest = path / "services/training"
         dest.mkdir(parents=True)
-        for name in ("evolution.py", "evolution_store.py", "artifact_catalog.py", "evolution_integrity.py", "evolution_orbax.py"):
+        for name in ("evolution.py", "evolution_store.py", "artifact_catalog.py", "evolution_integrity.py", "evolution_orbax.py", "evolution_scheduler.py"):
             shutil.copyfile(ROOT / "services/training" / name, dest / name)
         shutil.copytree(ROOT / "tests/evolution", path / "tests", ignore=shutil.ignore_patterns("__pycache__"))
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(path))
@@ -88,7 +102,8 @@ def run():
         total = 0
         for filename, mutants in (("evolution.py", MUTANTS), ("evolution_store.py", STORE_MUTANTS),
                                   ("evolution_integrity.py", INTEGRITY_MUTANTS),
-                                  ("evolution_orbax.py", NATIVE_MUTANTS)):
+                                  ("evolution_orbax.py", NATIVE_MUTANTS),
+                                  ("evolution_scheduler.py", SCHEDULER_MUTANTS)):
             module = dest / filename
             source = module.read_text()
             for name, (old, new) in mutants.items():

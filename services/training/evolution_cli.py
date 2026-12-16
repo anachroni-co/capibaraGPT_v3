@@ -41,6 +41,8 @@ def main():
         ("approve", ("protocol", "request", "report", "approved_digest")),
         ("rank-stored", ("protocol", "receipts", "snapshots")),
         ("rank-verified", ("protocol", "receipts", "snapshots")),
+        ("rank-attested", ("protocol", "receipts", "snapshots")),
+        ("bind-job", ("protocol", "request", "scheduler_id", "reviewed_dispatch_digest")),
         ("history", ("ranking_id",)),
     ):
         command = subs.add_parser(name)
@@ -64,9 +66,13 @@ def main():
         elif args.command == "approve":
             result = {"receipt": store.approve(read(args.protocol), read(args.request),
                                                read(args.report), args.approved_digest)}
-        elif args.command in ("rank-stored", "rank-verified"):
+        elif args.command == "bind-job":
+            result = {"binding": store.bind_evaluation_job(read(args.protocol), read(args.request),
+                                                          args.scheduler_id, args.reviewed_dispatch_digest)}
+        elif args.command in ("rank-stored", "rank-verified", "rank-attested"):
             result = store.rank(read(args.protocol), read(args.receipts), read(args.snapshots),
-                                verify_files=args.command == "rank-verified")
+                                verify_files=args.command != "rank-stored",
+                                require_scheduler=args.command == "rank-attested")
         else:
             result = store.history(args.ranking_id)
     print(json.dumps(result, sort_keys=True, indent=2, allow_nan=False))

@@ -259,3 +259,49 @@ contract, not an actual Orbax restore. Acceptance still requires a genuine
 save/restore on an allocated worker and independent SLURM/TPU accounting.
 No submit, scheduler receipt authentication, or multi-host execution is
 enabled here.
+
+## Phase 4c.2b — independent SLURM accounting gate
+
+A trusted evaluation dispatcher/operator must first establish a reviewed
+submission record and explicitly bind its digest and numeric scheduler ID
+to a validated evaluation request. The job must be named
+`capibara-eval-` followed by the full request SHA-256. A normal training job
+name is not accepted. The binding is immutable and scoped to the configured
+MareNostrum cluster; a scheduler ID cannot be rebound to a different request.
+The digest of the reviewed dispatch is an operator trust input, not a
+cryptographic signature or proof of scheduler allocation.
+
+```bash
+python3 -m services.training.evolution_cli bind-job studio.db protocol.json request.json JOB_ID REVIEWED_DISPATCH_SHA256
+```
+
+After independent report approval, the authorized controller calls
+`EvolutionStore.attest_slurm(receipt_id, transport)` with its existing
+configured SSH transport. This is intentionally not exposed to the public
+CI or CLI: no connection parameters are taken from the report. The query
+is read-only sacct with JobIDRaw, full JobName, State and ExitCode. One exact
+matching row is required, with the expected request-derived name,
+COMPLETED and 0:0. Empty, ambiguous, failed or mismatched results fail
+closed. No database write lock spans the remote query. The observation
+is timestamped and binds the reviewed dispatch, receipt and report digest.
+One job may attest at most one report. This does not establish that the job
+actually used particular tensors or benchmark code beyond the operator's
+reviewed dispatch and independently approved report; that requires future
+worker provenance and report authentication. The SSH transport must belong
+to the configured cluster, and scheduler ID reuse across clusters is not
+supported in one database.
+
+```bash
+python3 -m services.training.evolution_cli rank-attested studio.db protocol.json receipts.json snapshots.json
+```
+
+Version 3 rankings require both physical verification (as of the inspection)
+and a recorded scheduler observation, and preserve the separate block
+reasons. Version 1 metadata and version 2 physical-only rankings remain
+available but are **not** scheduler-attested. Native templates continue to
+be supplied only by trusted workers through the Python API.
+
+Google TPU allocation preflight is still not an execution receipt and
+`bind-job` rejects TPU requests. Actual provider dispatch, device usage
+reconciliation, remote authentication and live scheduler acceptance remain
+pending. No accelerator allocation, job dispatch, or promotion is enabled.
