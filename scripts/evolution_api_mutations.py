@@ -14,6 +14,7 @@ MUTANTS = {
     "bounded_selection": ("evolution_view.py", "len(selected) <= 100", "len(selected) <= 2000"),
     "selected_evidence": ("evolution_view.py", "rank_registered(self.registry.path, spec, selected)",
                           "rank_registered(self.registry.path, spec, {})"),
+    "visible_protocols": ("evolution_view.py", "for ident in sorted(visible_protocols)", "for ident in sorted(protocols)"),
     "promotion": ("evolution_view.py", '"promotion_authorized": False', '"promotion_authorized": True'),
     "submission": ("evolution_view.py", '"submission_authorized": False', '"submission_authorized": True'),
     "redacted_error": ("api.py", 'except (sqlite3.Error, KeyError, TypeError):\n            raise HTTPException(503, "Evolution ranking unavailable")',

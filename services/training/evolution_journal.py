@@ -29,13 +29,13 @@ class EvidenceJournal:
         e.require(job == bundle["request"], "Stored request mismatch")
         # Structural validation only; this does not approve the bundle.
         verify_bundle(node, spec, bundle, {e.digest(bundle)})
-        return request_id
+        return request_id, spec
 
     def receive(self, bundle):
         ident = e.digest(bundle)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            request_id = self._load(db, bundle)
+            request_id, _ = self._load(db, bundle)
             prior = db.execute("SELECT payload FROM evolution_bundles WHERE id=?", (ident,)).fetchone()
             if prior:
                 e.require(prior[0] == encode(bundle), "Stored bundle mismatch")
@@ -66,19 +66,24 @@ class EvidenceJournal:
 
     def approved(self):
         """Return active, revalidated bundles keyed by digest, not checkpoint."""
+        return self.approved_with_protocols()[0]
+
+    def approved_with_protocols(self):
+        """Return active bundles and canonical protocol objects from the same read."""
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN")
             rows = db.execute("""SELECT b.id,b.payload FROM evolution_bundles b
                 JOIN evolution_decisions d ON d.bundle=b.id
                 WHERE d.sequence=(SELECT MAX(x.sequence) FROM evolution_decisions x WHERE x.bundle=b.id)
                 AND d.decision='approve' ORDER BY b.id""").fetchall()
-            result = {}
+            result, protocols = {}, {}
             for ident, raw in rows:
                 bundle = json.loads(raw)
                 e.require(e.digest(bundle) == ident, "Stored bundle mismatch")
-                self._load(db, bundle)
+                _, spec = self._load(db, bundle)
+                protocols[e.protocol(spec)] = spec
                 result[ident] = bundle
-            return result
+            return result, protocols
 
     def history(self, ident):
         e.hex_id(ident)

@@ -19,7 +19,8 @@ class EvolutionView:
         records, snapshots = self.registry.inventory()
         nodes, roots = e.lineage(records)
         approvals = defaultdict(list)
-        for bundle_id, bundle in self.journal.approved().items():
+        approved, protocols = self.journal.approved_with_protocols()
+        for bundle_id, bundle in approved.items():
             request = bundle["request"]
             approvals[request["checkpoint"]].append({
                 "digest": bundle_id, "protocol": request["protocol"],
@@ -33,8 +34,10 @@ class EvolutionView:
                 "id": ident, "descriptor": record, "roots": sorted(roots[ident]),
                 "approved_bundles": approvals[ident],
             })
+        visible_protocols = {item["protocol"] for row in result for item in row["approved_bundles"]}
         return {"version": 1, "total": len(nodes), "limit": limit, "offset": offset,
-                "checkpoints": result, "promotion_authorized": False,
+                "checkpoints": result,
+                "protocols": {ident: protocols[ident] for ident in sorted(visible_protocols)}, "promotion_authorized": False,
                 "submission_authorized": False}
 
     def rank(self, payload):

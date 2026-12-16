@@ -5,6 +5,7 @@ from pathlib import Path
 from training.hpc.cluster_config import ClusterConfig
 from training.hpc.compute_provider import JobRef, JobState, JobStatus
 from services.training.api import create_app
+from services.training.evolution_view import EvolutionView
 from services.training.experiment_service import ExperimentStore
 from services.training.sync_outbox import SyncOutbox
 from services.training.budget_view import BudgetView
@@ -19,6 +20,7 @@ class SimulatedProvider:
 
     def __init__(self):
         self.jobs = {}
+        self.checkpoint_rows = [{"step": 20, "metadata_present": True, "restore_verified": False}]
 
     def submit(self, experiment_id):
         job = str(1000 + len(self.jobs))
@@ -40,7 +42,7 @@ class SimulatedProvider:
         return {"elapsed_seconds":3600,"allocated_gpus":4,"allocated_gpu_hours":4.0}
 
     def checkpoints(self, ref):
-        return [{"step": 20, "metadata_present": True, "restore_verified": False}]
+        return self.checkpoint_rows
 
     def submit_recovery(self, experiment_id, checkpoint_step):
         assert checkpoint_step == 20
@@ -76,10 +78,16 @@ def app_factory():
     db = Path(os.environ["CAPIBARA_CI_DB"])
     profile = ClusterConfig("ci", "sim", "sim", "/repo", "/venv/python",
                             "/runs", 2, 60, 16, 128, 480)
+    store, runtime = ExperimentStore(db), RuntimeEvidenceStore(db)
+    provider = SimulatedProvider()
+    monitor = None
+    if os.environ.get("CAPIBARA_CI_EVOLUTION_ONLY") == "1":
+        from evolution_seed import seed_evolution
+        monitor = seed_evolution(store, runtime, provider)
     return create_app(token=os.environ["TRAINING_API_TOKEN"],
-                      store=ExperimentStore(db), profile=profile,
+                      store=store, profile=profile, evolution_view=EvolutionView(db), evolution_monitor=monitor,
                       datasets={"ci-corpus": "/simulated/tokens"},
-                      provider_factory=lambda _: SimulatedProvider(), enable_remote_resume=True,
+                      provider_factory=lambda _: provider, enable_remote_resume=True,
                       native_inputs=NativeInputs(db),
                       profile_view=HPCProfileView(profile, SimulatedModuleTransport(), {}),
-                      budget_view=BudgetView(ExperimentRegistry(db),profile), sync_outbox=SyncOutbox(db), runtime_evidence=RuntimeEvidenceStore(db))
+                      budget_view=BudgetView(ExperimentRegistry(db),profile), sync_outbox=SyncOutbox(db), runtime_evidence=runtime)

@@ -289,3 +289,40 @@ physical owner, automated runtime ingestion, periodic polling, private
 publication, real HPC/TPU evaluation and Phoenix visualization remain pending.
 CPU validation uses real HTTP routing/SQLite and simulated provider, including
 production factory wiring; no real accelerator, private registry or credentials.
+
+## Phase 4.3e.4 — Phoenix LiveView operator projection
+
+Training Studio's existing authenticated dashboard now includes an Evolution
+Engine panel. It uses the existing server-side Bearer API client and single
+asynchronous request slot (epoch checks prevent stale experiment responses).
+The local inventory is paged in 50-row slices. The API returns canonical
+protocol objects only for active approved bundle references visible on that
+page, from the same evidence-journal read. No raw evaluator receipts or
+attribution are exposed. A user explicitly selects at most one approved bundle
+per checkpoint and one common protocol per comparison; refreshing or changing
+the page clears selections/results. The HTTP service revalidates approvals and
+protocols before returning a rank. The UI displays CQS and metric profiles,
+category champions, Pareto IDs, rejected/unevaluated data and compatible
+metadata-only composition candidates grouped by the controller's cohorts. It
+does not recalculate ranks or authorize promotion.
+
+The existing opt-in monitor timer runs at 15-second ticks, alternating three
+metric requests and one checkpoint inventory request (approximately one
+checkpoint consultation per minute when idle and connected). It skips busy
+ticks, requires enabled connectivity and a confirmed job, stops on selection
+or connection changes and uses the existing checkpoint route; no additional
+remote polling process is created. The corresponding Evolution reconciliation
+summary (including pending reasons) is displayed in the selected experiment.
+An explicit historical reconciliation button uses the existing backfill API.
+Background monitoring after LiveView disconnect, automatic descriptor creation,
+actual evaluator execution and private registry publication are not enabled.
+
+The Phoenix test workflow now runs on the experimental runtime branch and uses
+the public Elixir 1.17.3/OTP 27 runtime image, direct exact-commit git fetch and
+CPU-only dependencies, avoiding marketplace actions. Its synthetic Evolution
+HTTP fixture stages catalogued descriptors to real SQLite, ingests simulated
+runtime observations, records two synthetic approved bundles, and exercises
+the real API through LiveView. The pure state mutation runner tests selection,
+protocol isolation, response scope, authorization flags and polling cadence.
+The runtime image is version-tagged, not digest-pinned; reproducible dependency
+locking and real accelerator validation remain separate deployment gates.

@@ -78,6 +78,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         result = response.json()
         self.assertEqual(result["total"], 1)
+        self.assertEqual(result["protocols"], {e.protocol(self.spec): self.spec})
         self.assertFalse(result["promotion_authorized"])
         self.assertFalse(result["submission_authorized"])
         item = result["checkpoints"][0]
@@ -92,17 +93,24 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("reason", response.text)
 
     def test_pagination(self):
-        self.assertEqual(self.get("/evolution/checkpoints?limit=1&offset=1").json()["checkpoints"], [])
+        self.approve()
+        page = self.get("/evolution/checkpoints?limit=1&offset=1").json()
+        self.assertEqual(page["checkpoints"], [])
+        self.assertEqual(page["protocols"], {})
         self.assertEqual(self.get("/evolution/checkpoints?limit=101").status_code, 422)
         self.assertEqual(self.get("/evolution/checkpoints?offset=-1").status_code, 422)
 
     def test_pending_and_revoked(self):
-        self.assertEqual(self.get().json()["checkpoints"][0]["approved_bundles"], [])
+        page = self.get().json()
+        self.assertEqual(page["checkpoints"][0]["approved_bundles"], [])
+        self.assertEqual(page["protocols"], {})
         self.assertEqual(self.rank().status_code, 422)
         self.approve()
         self.assertEqual(self.rank().status_code, 200)
         self.journal.decide(self.bundle, "revoke", actor="operator", reason="review")
-        self.assertEqual(self.get().json()["checkpoints"][0]["approved_bundles"], [])
+        page = self.get().json()
+        self.assertEqual(page["checkpoints"][0]["approved_bundles"], [])
+        self.assertEqual(page["protocols"], {})
         self.assertEqual(self.rank().status_code, 422)
 
     def test_strict_rank_offline_no_side_effects(self):

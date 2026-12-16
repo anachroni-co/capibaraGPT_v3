@@ -1,32 +1,49 @@
 name: Training Studio Phoenix
 on:
   push:
-    branches: ['main']
-    # Main is the canonical Training Studio integration branch.
+    branches: [main, feat/checkpoint-evolution-runtime]
+    paths: ['apps/training_studio/**', 'services/training/**', 'training/hpc/**', 'tests/integration/hpc_http_fixture.py', 'tests/integration/evolution_seed.py', 'requirements-training-api.txt', 'scripts/evolution_ui_mutations.py', '.github/workflows/training-studio.yml']
   pull_request:
-    paths: ['apps/training_studio/**', 'services/training/**', 'training/hpc/**', 'tests/integration/hpc_http_fixture.py', 'requirements-training-api.txt', '.github/workflows/training-studio.yml']
+    paths: ['apps/training_studio/**', 'services/training/**', 'training/hpc/**', 'tests/integration/hpc_http_fixture.py', 'tests/integration/evolution_seed.py', 'requirements-training-api.txt', 'scripts/evolution_ui_mutations.py', '.github/workflows/training-studio.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   compile:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Public runtime image, no marketplace checkout/setup actions or private runners.
+    container:
+      image: elixir:1.17.3-otp-27
     defaults:
       run:
+        shell: bash
         working-directory: apps/training_studio
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: erlef/setup-beam@v1
-        with:
-          otp-version: '27'
-          elixir-version: '1.17'
+      - name: Install CPU test dependencies and fetch exact workflow commit
+        working-directory: .
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates openssl python3 python3-venv
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init .
+          git fetch --no-tags --depth=1 "https://github.com/anachroni-co/capibaraGPT_v3.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          elixir --version
+          python3 -c 'import sys; assert (3, 11) <= sys.version_info[:2] <= (3, 13); print(sys.version)'
+          python3 -m venv "$RUNNER_TEMP/studio-api-venv"
+          "$RUNNER_TEMP/studio-api-venv/bin/python" -m pip install --only-binary=:all: -r requirements-training-api.txt
       - run: mix local.hex --force
       - run: mix local.rebar --force
       - run: mix deps.get
-      - run: mix compile
+      - run: MIX_ENV=test mix compile
       - run: mix test
+      - name: Evolution selection mutations
+        working-directory: .
+        run: python3 scripts/evolution_ui_mutations.py
       - name: Verify actual WebSocket upgrade origin policy
-        shell: bash
         run: |
           set -euo pipefail
           export SECRET_KEY_BASE="$(openssl rand -hex 64)"
@@ -38,7 +55,7 @@ jobs:
           echo "::add-mask::$TRAINING_API_TOKEN"
           echo "::add-mask::$CAPIBARA_DESKTOP_NONCE"
           export PHX_SERVER=true
-          mix phx.server > "$RUNNER_TEMP/studio-origin.log" 2>&1 &
+          MIX_ENV=test mix phx.server > "$RUNNER_TEMP/studio-origin.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           if ! python3 test/websocket_origin_smoke.py; then
@@ -49,27 +66,30 @@ jobs:
             fi
             exit 1
           fi
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.11'
-      - run: pip install -r requirements-training-api.txt
+      - name: LiveView to FastAPI HTTP integration (simulated SLURM and Evolution)
         working-directory: .
-      - name: LiveView to FastAPI HTTP integration (simulated SLURM)
-        working-directory: .
-        shell: bash
         run: |
           set -euo pipefail
+          source "$RUNNER_TEMP/studio-api-venv/bin/activate"
           export CAPIBARA_CI_SIMULATED=1
           export TRAINING_API_TOKEN="$(python -c 'import secrets; print(secrets.token_hex(32))')"
           export STUDIO_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(32))')"
           export TRAINING_API_URL=http://127.0.0.1:8890
-          export CAPIBARA_CI_DB="$RUNNER_TEMP/studio-http.db"
           echo "::add-mask::$TRAINING_API_TOKEN"
           echo "::add-mask::$STUDIO_PASSWORD"
-          python -m uvicorn --app-dir tests/integration hpc_http_fixture:app_factory --factory --host 127.0.0.1 --port 8890 > "$RUNNER_TEMP/studio-http.log" 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          python - <<'PY'
+          pid=""
+          stop_fixture() {
+            if [[ -n "$pid" ]]; then
+              kill "$pid" 2>/dev/null || true
+              wait "$pid" 2>/dev/null || true
+              pid=""
+            fi
+          }
+          trap stop_fixture EXIT
+          start_fixture() {
+            python -m uvicorn --app-dir tests/integration hpc_http_fixture:app_factory --factory --host 127.0.0.1 --port 8890 > "$RUNNER_TEMP/studio-http.log" 2>&1 &
+            pid=$!
+            python - <<'PY'
           import os, time, urllib.request
           for _ in range(50):
               try:
@@ -82,5 +102,13 @@ jobs:
           else:
               raise RuntimeError("FastAPI fixture did not start")
           PY
-          cd apps/training_studio
-          mix test test/http_integration_test.exs
+          }
+          export CAPIBARA_CI_DB="$RUNNER_TEMP/studio-http.db"
+          unset CAPIBARA_CI_EVOLUTION_ONLY
+          start_fixture
+          (cd apps/training_studio && mix test test/http_integration_test.exs)
+          stop_fixture
+          export CAPIBARA_CI_DB="$RUNNER_TEMP/studio-evolution.db"
+          export CAPIBARA_CI_EVOLUTION_ONLY=1
+          start_fixture
+          (cd apps/training_studio && mix test test/evolution_http_test.exs)
