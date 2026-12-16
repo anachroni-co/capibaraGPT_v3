@@ -36,7 +36,7 @@ def run():
             if source.count(old) != 1:
                 raise RuntimeError("Stale mutant: " + name)
             result = test(source.replace(old, new))
-            if not result.returncode or not re.search(r"10 tests, [1-9][0-9]* failures", result.stdout):
+            if not result.returncode or not re.search(r"10 tests, [1-9][0-9]* failures?", result.stdout):
                 raise RuntimeError("Survived or invalid: " + name + "\n" + result.stdout + result.stderr)
             print("KILLED:", name, flush=True)
         print(f"{len(MUTANTS)}/{len(MUTANTS)} killed")
