@@ -9,6 +9,7 @@ from services.training.sync_outbox import SyncOutbox
 from services.training.budget_view import BudgetView
 from training.hpc.experiment_registry import ExperimentRegistry
 from services.training.runtime_evidence import RuntimeEvidenceStore
+from services.training.hpc_profile_view import HPCProfileView
 
 
 class SimulatedProvider:
@@ -48,6 +49,18 @@ class SimulatedProvider:
         return '{"step":1,"loss":2.5,"tokens":128,"tokens_per_second":64.0}\n' if stream == "out" else ""
 
 
+class SimulatedModuleTransport:
+    host_alias = "ci-simulated"
+
+    def run(self, args):
+        if args == ["bash", "-lc", "LC_ALL=C TERM=dumb module -t avail 2>&1"]:
+            return "python/3.11.5-gcc mkl/2025.2 hdf5/1.14.1-2"
+        if args == ["bash", "-lc", 'LC_ALL=C TERM=dumb module show "$1" 2>&1',
+                    "studio-module", "python/3.11.5-gcc"]:
+            return '/apps/python/3.11.5-gcc.lua:\nprereq("mkl")\nprereq("hdf5")'
+        raise AssertionError("Unexpected simulated command")
+
+
 def app_factory():
     if os.environ.get("CAPIBARA_CI_SIMULATED") != "1":
         raise RuntimeError("CI fixture only")
@@ -58,4 +71,5 @@ def app_factory():
                       store=ExperimentStore(db), profile=profile,
                       datasets={"ci-corpus": "/simulated/tokens"},
                       provider_factory=lambda _: SimulatedProvider(), enable_remote_resume=True,
+                      profile_view=HPCProfileView(profile, SimulatedModuleTransport(), {}),
                       budget_view=BudgetView(ExperimentRegistry(db),profile), sync_outbox=SyncOutbox(db), runtime_evidence=RuntimeEvidenceStore(db))

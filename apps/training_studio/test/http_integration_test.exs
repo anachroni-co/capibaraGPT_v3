@@ -18,6 +18,10 @@ defmodule TrainingStudioWeb.HttpIntegrationTest do
     assert html =~ "marenostrum5"
     assert html =~ "ci-corpus"
     refute html =~ token
+    render_click(view, "hpc_software")
+    assert render_async(view, 5000) =~ "python/3.11.5-gcc"
+    view |> element("button[phx-value-module='python/3.11.5-gcc']") |> render_click()
+    assert render_async(view, 5000) =~ "Prerrequisitos: hdf5, mkl"
     assert render_click(view, "budget") =~ "Disponible para reservar: 8.00 GPU-h"
     assert view |> form("form[phx-submit=budget_estimate]", allocation: %{nodes: "1", minutes: "30"}) |> render_submit() =~ "Estimación: 2.00 GPU-h"
 

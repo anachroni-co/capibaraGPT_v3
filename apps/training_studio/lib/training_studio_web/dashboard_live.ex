@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
     {:ok, if(connected?(socket), do: socket |> refresh() |> load_connectivity(), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -21,7 +21,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   end
 
   defp change_connectivity(socket, enabled) do
-    socket = socket |> invalidate_remote() |> assign(connectivity_confirm: false, polling: false, hpc_preflight: nil, hpc_discovery: nil, hpc_software: nil, status: nil)
+    socket = socket |> invalidate_remote() |> assign(connectivity_confirm: false, polling: false, hpc_preflight: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, status: nil)
     case ApiClient.request(:post, "/connectivity", %{remote_enabled: enabled}) do
       {:ok, %{"remote_enabled" => ^enabled} = result} ->
         assign(socket, connectivity: result, connectivity_error: nil)
@@ -118,6 +118,9 @@ defmodule TrainingStudioWeb.DashboardLive do
   defp apply_remote(socket, :hpc_software, {:ok, {:ok, result}}) when is_map(result),
     do: assign(socket, hpc_software: result, hpc_error: nil)
   defp apply_remote(socket, :hpc_software, _), do: assign(socket, hpc_software: nil, hpc_error: "Inventario de software no disponible")
+  defp apply_remote(socket, :hpc_module_details, {:ok, {:ok, result}}) when is_map(result),
+    do: assign(socket, hpc_module_details: result, hpc_error: nil)
+  defp apply_remote(socket, :hpc_module_details, _), do: assign(socket, hpc_module_details: nil, hpc_error: "Metadatos de módulo no disponibles")
   defp apply_remote(socket, :hpc_preflight, {:ok, {:ok, result}}) when is_map(result),
     do: assign(socket, hpc_preflight: result, hpc_error: nil)
   defp apply_remote(socket, :hpc_preflight, _), do: assign(socket, hpc_preflight: nil, hpc_error: "Diagnóstico no disponible")
@@ -182,10 +185,20 @@ defmodule TrainingStudioWeb.DashboardLive do
     if socket.assigns.remote_task || !(socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"]) do
       {:noreply, socket}
     else
-      {:noreply, socket |> assign(hpc_software: nil, hpc_error: nil)
+      {:noreply, socket |> assign(hpc_software: nil, hpc_module_details: nil, hpc_error: nil)
         |> start_remote(:hpc_software, :post, "/hpc/software")}
     end
   end
+  def handle_event("hpc_module_details", %{"module" => name}, socket) do
+    versions = ((socket.assigns.hpc_software || %{})["modules"] || %{}) |> Map.values() |> List.flatten()
+    if socket.assigns.remote_task || !(socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"]) || name not in versions do
+      {:noreply, socket}
+    else
+      {:noreply, socket |> assign(hpc_module_details: nil, hpc_error: nil)
+        |> start_remote(:hpc_module_details, :post, "/hpc/module-details", %{module: name})}
+    end
+  end
+  def handle_event("hpc_module_details", _, socket), do: {:noreply, socket}
   def handle_event("hpc_preflight", _, socket) do
     if socket.assigns.remote_task do
       {:noreply, socket}
@@ -554,9 +567,21 @@ defmodule TrainingStudioWeb.DashboardLive do
           <h3>Software disponible en el clúster</h3>
           <p>Estado: <%= @hpc_software["status"] %> <%= @hpc_software["reason"] || "" %></p>
           <article :for={{family, versions} <- @hpc_software["modules"]}>
-            <strong><%= family %></strong> · <%= Enum.join(versions, ", ") %>
+            <strong><%= family %></strong>
+            <button :for={version <- versions} phx-click="hpc_module_details" phx-value-module={version}
+              disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}><%= version %></button>
           </article>
           <p>Inventario de solo lectura. No verifica compatibilidad, no carga módulos ni autoriza entrenamientos.</p>
+        </div>
+        <div :if={@hpc_module_details} id="hpc-module-details">
+          <h3>Requisitos: <%= @hpc_module_details["module"] %></h3>
+          <p>Estado: <%= @hpc_module_details["status"] %> <%= @hpc_module_details["reason"] || "" %></p>
+          <p>Prerrequisitos: <%= Enum.join(@hpc_module_details["prerequisites"], ", ") %></p>
+          <p>Dependencias: <%= Enum.join(@hpc_module_details["dependencies"], ", ") %></p>
+          <p>Conflictos: <%= Enum.join(@hpc_module_details["conflicts"], ", ") %></p>
+          <p>Familias: <%= Enum.join(@hpc_module_details["families"], ", ") %></p>
+          <p :if={@hpc_module_details["manual_review_required"]}>Declaraciones no resueltas; requiere revisión manual.</p>
+          <p>Metadatos observados; no verifican compatibilidad ni autorizan la carga de módulos.</p>
         </div>
         <button phx-click="hpc_preflight" disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}>Diagnosticar conexión HPC</button>
         <p :if={@hpc_error} role="alert"><%= @hpc_error %></p>

@@ -127,3 +127,79 @@ hdf5view/3.3.3 other/1.0 /private/location"""
     transport.run.assert_called_once_with(
         ["bash", "-lc", "LC_ALL=C TERM=dumb module -t avail 2>&1"]
     )
+
+
+def test_module_details_python_prerequisites_are_read_only():
+    v, transport = setup()
+    transport.run.return_value = """
+/apps/ACC/modulefiles/environment/python/3.11.5-gcc.lua:
+conflict("python")
+conflict("anaconda")
+prereq("mkl")
+prereq("hdf5")
+prereq("mkl")
+depends_on("cuda/12.6")
+family("python")
+setenv("PYTHONHOME","/private/path")
+"""
+    result = v.inspect_module("python/3.11.5-gcc")
+    assert result["status"] == "passed"
+    assert result["prerequisites"] == ["hdf5", "mkl"]
+    assert result["dependencies"] == ["cuda/12.6"]
+    assert result["conflicts"] == ["anaconda", "python"]
+    assert result["families"] == ["python"]
+    assert not result["manual_review_required"]
+    assert not result["runtime_verified"]
+    assert not result["profile_modified"]
+    assert not result["submission_authorized"]
+    assert "/private" not in str(result)
+    transport.run.assert_called_once_with(["bash", "-lc",
+        'LC_ALL=C TERM=dumb module show "$1" 2>&1', "studio-module", "python/3.11.5-gcc"])
+
+
+def test_module_details_rejects_unsafe_requests_before_ssh():
+    v, transport = setup()
+    for name in ("python", "python/../x", "python/3;echo", "/etc/passwd",
+                 "python/3\nid", "other/1", "python/" + "a" * 129, None, []):
+        try:
+            v.inspect_module(name)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid module name accepted")
+    transport.run.assert_not_called()
+
+
+def test_module_details_marks_unsupported_declarations_for_review():
+    v, transport = setup()
+    transport.run.return_value = """
+/apps/ACC/modulefiles/environment/python/3.11.5-gcc.lua:
+prereq("mkl","hdf5/1.14.1-2")
+prereq_any("gcc","intel")
+depends_on(pathJoin("private","data"))
+load("other/1")
+conflict("/private/secret")
+"""
+    result = v.inspect_module("python/3.11.5-gcc")
+    assert result["status"] == "passed"
+    assert result["manual_review_required"]
+    assert result["prerequisites"] == ["hdf5/1.14.1-2", "mkl"]
+    assert result["dependencies"] == []
+    assert result["conflicts"] == []
+    assert "private" not in str(result)
+
+
+def test_module_details_invalid_metadata_and_errors_are_redacted():
+    import subprocess
+    v, transport = setup()
+    for raw in ("unknown module /private/path", "/apps/python/other.lua:\nprereq(\"mkl\")",
+                "x" * 262145):
+        transport.run.return_value = raw
+        result = v.inspect_module("python/3.11.5-gcc")
+        assert result["status"] == "unavailable"
+        assert result["manual_review_required"]
+        assert "private" not in str(result)
+    transport.run.side_effect = subprocess.TimeoutExpired("private", 30)
+    assert v.inspect_module("python/3.11.5-gcc")["reason"] == "ssh_timeout"
+    transport.run.side_effect = subprocess.CalledProcessError(1, "private")
+    assert v.inspect_module("python/3.11.5-gcc")["reason"] == "remote_command_failed"

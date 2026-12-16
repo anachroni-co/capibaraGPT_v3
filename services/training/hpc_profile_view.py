@@ -51,6 +51,57 @@ def parse_software_modules(raw):
     return {family: sorted(names) for family, names in sorted(modules.items())}
 
 
+def valid_module_name(name):
+    """Only explicit versioned inventory families, never shell fragments or paths."""
+    return (isinstance(name, str) and len(name) <= 128 and
+            _MODULE.fullmatch(name) is not None and
+            name.split("/", 1)[0].lower() in _SOFTWARE_FAMILIES)
+
+
+_REQUIREMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]*(?:/[A-Za-z0-9][A-Za-z0-9_.+-]*)*")
+_DECLARATION = re.compile(r'^\s*(prereq|depends_on|conflict|family)\s*\((.*)\)\s*$')
+_LITERAL = re.compile(r'\s*"([^"]+)"\s*')
+
+
+def parse_module_details(raw, name):
+    """Extract literal Lmod Lua declarations, not executable modulefile code.
+
+    This is observed metadata only, never proof that the module can load.
+    """
+    if not valid_module_name(name) or len(raw) > 262144:
+        raise ValueError("Invalid module response")
+    # Require the selected module's Lmod Lua header, not a banner or Tcl output.
+    header = re.compile(r"^\s*/[^\s]+/" + re.escape(name) + r"\.lua:\s*$")
+    lines = raw.splitlines()
+    if not any(header.fullmatch(line) for line in lines):
+        raise ValueError("Module metadata unavailable")
+    fields = {key: set() for key in ("prereq", "depends_on", "conflict", "family")}
+    review = False
+    for line in lines:
+        match = _DECLARATION.fullmatch(line)
+        if match:
+            key, args = match.groups()
+            values = [_LITERAL.fullmatch(arg) for arg in args.split(",")]
+            if not all(values):
+                review = True
+                continue
+            names = [value.group(1) for value in values]
+            if any(len(n) > 128 or not _REQUIREMENT.fullmatch(n) for n in names):
+                review = True
+                continue
+            fields[key].update(names)
+        elif line.lstrip().startswith(("if ", "if(", "else", "for ", "while ")) or re.search(r"\b(?:prereq(?:_any)?|depends_on(?:_any)?|conflict|family|load|always_load|try_load|load_any|if)\s*\(", line):
+            # Alternatives, dynamic declarations and load effects require manual review.
+            review = True
+    if sum(map(len, fields.values())) > 128:
+        raise ValueError("Too many module declarations")
+    return {"prerequisites": sorted(fields["prereq"]),
+            "dependencies": sorted(fields["depends_on"]),
+            "conflicts": sorted(fields["conflict"]),
+            "families": sorted(fields["family"]),
+            "manual_review_required": review}
+
+
 class HPCProfileView:
     def __init__(self,profile,transport,datasets):
         self.profile=profile
@@ -98,6 +149,28 @@ class HPCProfileView:
             result["reason"] = "remote_command_failed"
         except Exception:
             result["reason"] = "inventory_unavailable"
+        return result
+
+
+    def inspect_module(self, name):
+        """Inspect one explicitly selected module; no load or environment mutation."""
+        if not valid_module_name(name):
+            raise ValueError("Invalid module name")
+        result = {"module": name, "status": "unavailable", "prerequisites": [],
+                  "dependencies": [], "conflicts": [], "families": [],
+                  "manual_review_required": True, "runtime_verified": False,
+                  "profile_modified": False, "submission_authorized": False}
+        try:
+            raw = self.transport.run(["bash", "-lc",
+                'LC_ALL=C TERM=dumb module show "$1" 2>&1', "studio-module", name])
+            result.update(parse_module_details(raw, name))
+            result["status"] = "passed"
+        except subprocess.TimeoutExpired:
+            result["reason"] = "ssh_timeout"
+        except subprocess.CalledProcessError:
+            result["reason"] = "remote_command_failed"
+        except Exception:
+            result["reason"] = "metadata_unavailable"
         return result
 
     def discover(self):

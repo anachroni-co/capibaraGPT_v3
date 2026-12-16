@@ -62,3 +62,35 @@ def test_offline_gate_precedes_submission(tmp_path):
     assert client.post("/connectivity",json={"remote_enabled":"true"}).status_code==422
     assert client.post("/connectivity",json={"remote_enabled":True}).json()["remote_enabled"] is True
     assert client.post("/connectivity",json={"remote_enabled":False}).json()["remote_enabled"] is False
+
+
+def test_module_details_requires_auth_online_and_safe_name(tmp_path):
+    from services.training.connectivity import Connectivity
+    from services.training.hpc_profile_view import HPCProfileView
+    profile = ClusterConfig("acct", "acc", "qos", "/repo", "/venv/python", "/runs", 2, 60, 16, 128)
+    store = ExperimentStore(tmp_path / "db")
+    transport = Mock(host_alias="mn5")
+    transport.run.return_value = '/apps/python/3.11.5-gcc.lua:\nprereq("mkl")\nprereq("hdf5")'
+    view = HPCProfileView(profile, transport, {})
+    provider = Mock(name="provider")
+    provider.name = "marenostrum5"
+    app = create_app(token="x"*40, store=store, profile=profile, datasets={},
+                     provider_factory=lambda _: provider, profile_view=view,
+                     connectivity=Connectivity(store.path))
+    client = TestClient(app)
+    url = "/hpc/module-details"
+    request = {"module": "python/3.11.5-gcc"}
+    assert client.post(url, json=request).status_code == 401
+    client.headers["Authorization"] = "Bearer " + "x"*40
+    assert client.post(url, json=request).status_code == 409
+    transport.run.assert_not_called()
+    assert client.post("/connectivity", json={"remote_enabled": True}).status_code == 200
+    assert client.post(url, json={"module": "python/3;id"}).status_code == 422
+    assert client.post(url, json={**request, "command": "load"}).status_code == 422
+    transport.run.assert_not_called()
+    result = client.post(url, json=request)
+    assert result.status_code == 200
+    assert result.json()["prerequisites"] == ["hdf5", "mkl"]
+    assert not result.json()["submission_authorized"]
+    transport.run.assert_called_once()
+    provider.submit.assert_not_called()
