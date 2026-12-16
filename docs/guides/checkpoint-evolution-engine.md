@@ -157,3 +157,6 @@ submission or private registry publication is enabled by this change.
 Resume monotonicity is tested across distinct attempts so observation uniqueness
 cannot mask a non-advancing resume. The CPU workflow also runs on the runtime
 branch. No remote compute is dispatched.
+
+## Phase 4.2a — physical file integrity
+`verify_checkpoint_file` uses the existing ArtifactCatalog on the physical owner (local or GPFS), streams SHA-256 with a byte budget and rejects changed files, symlinks and size mismatches. Run only on trusted immutable operator-controlled paths; concurrent hostile directory replacement is outside this contract. The receipt is byte evidence only, not a trusted evaluation report, restore proof or finite tensor check. GCS objects and Orbax directory manifests require separate adapters; reuse training/hpc/jax_checkpoint.py for full-state restore. No remote jobs or catalog writes are performed.
