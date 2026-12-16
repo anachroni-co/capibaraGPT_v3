@@ -195,12 +195,17 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         return {"enabled": native_inputs is not None,
                 "wheelhouses": native_inputs.wheelhouses(limit, offset) if native_inputs else []}
 
+    @app.get("/source/revisions")
+    def source_revisions(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+        return {"enabled": native_inputs is not None,
+                "sources": native_inputs.sources(limit, offset) if native_inputs else []}
+
     @app.get("/runtime/transfers")
     def runtime_transfers(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+        targets = runtime_queue.targets() if runtime_queue else {}
         return {"enabled": runtime_queue is not None,
                 "tasks": runtime_queue.list(limit, offset) if runtime_queue else [],
-                "target": {"alias": runtime_queue.transfer.transport.host_alias, "root": runtime_queue.transfer.root,
-                           "max_bytes": runtime_queue.transfer.max_bytes} if runtime_queue else None}
+                "target": targets.get("wheelhouse"), "source_target": targets.get("source")}
 
     @app.post("/runtime/transfers", status_code=202)
     def enqueue_runtime_transfer(request: dict):

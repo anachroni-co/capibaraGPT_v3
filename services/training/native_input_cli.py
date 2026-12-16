@@ -15,9 +15,9 @@ def main():
     request=json.loads(raw)
     if not isinstance(request, dict) or set(request)!={"kind","paths"} or not isinstance(request["paths"],list) or any(not isinstance(p,str) for p in request["paths"]):
         raise ValueError("Invalid native selection")
-    if request["kind"] not in ("document", "model", "wheelhouse"):
+    if request["kind"] not in ("document", "model", "wheelhouse", "source"):
         raise ValueError("Unknown input kind")
-    if request["kind"] != "wheelhouse" and not cfg.get("cpu_preparation"):
+    if request["kind"] in ("document", "model") and not cfg.get("cpu_preparation"):
         raise ValueError("CPU preparation disabled")
     _,_,_,catalog=configured_database(cfg)
     print(json.dumps({"ids":NativeInputs(catalog.path).register(request["kind"],request["paths"])}))

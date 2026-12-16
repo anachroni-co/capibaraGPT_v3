@@ -5,7 +5,7 @@ pub fn select(kind: &'static str) -> Result<(), String> {
     let paths = match kind {
         "document" => rfd::FileDialog::new().add_filter("UTF-8 text", &["txt"]).pick_files(),
         "model" => rfd::FileDialog::new().add_filter("SentencePiece", &["model"]).pick_file().map(|p|vec![p]),
-        "wheelhouse" => rfd::FileDialog::new().pick_folder().map(|p|vec![p]),
+        "wheelhouse" | "source" => rfd::FileDialog::new().pick_folder().map(|p|vec![p]),
         _ => return Err("Invalid selection".into()),
     };
     let Some(paths)=paths else { return Ok(()) };

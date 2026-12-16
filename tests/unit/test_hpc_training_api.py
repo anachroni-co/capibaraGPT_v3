@@ -192,6 +192,8 @@ def test_wheelhouse_catalog_is_local_authenticated_and_path_free(tmp_path):
     client.headers["Authorization"] = "Bearer " + "x"*40
     assert client.get("/runtime/wheelhouses").json() == {"enabled": True, "wheelhouses": []}
     assert client.post("/runtime/wheelhouses", json={"path": "/private"}).status_code == 405
+    assert client.get("/source/revisions").json() == {"enabled": True, "sources": []}
+    assert client.post("/source/revisions", json={"path": "/private"}).status_code == 405
 
 
 def test_runtime_transfer_requires_explicit_review_and_online(tmp_path):

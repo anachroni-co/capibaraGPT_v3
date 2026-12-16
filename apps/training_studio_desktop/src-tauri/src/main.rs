@@ -27,7 +27,8 @@ fn main() {
                 let model=tauri::menu::MenuItem::with_id(app,"import_model","Importar SentencePiece",true,None::<&str>)?;
                 let submenu=tauri::menu::Submenu::with_items(app,"Datasets",true,&[&documents,&model])?;
                 let wheelhouse=tauri::menu::MenuItem::with_id(app,"import_wheelhouse","Seleccionar wheelhouse",true,None::<&str>)?;
-                let runtime=tauri::menu::Submenu::with_items(app,"Runtime",true,&[&wheelhouse])?;
+                let source=tauri::menu::MenuItem::with_id(app,"import_source","Seleccionar repositorio Git",true,None::<&str>)?;
+                let runtime=tauri::menu::Submenu::with_items(app,"Runtime y código",true,&[&wheelhouse,&source])?;
                 app.set_menu(tauri::menu::Menu::with_items(app,&[&submenu,&runtime])?)?;
             }
             let url = STUDIO_URL.parse()?;
@@ -57,6 +58,7 @@ fn main() {
                 "import_documents"=>"document",
                 "import_model"=>"model",
                 "import_wheelhouse"=>"wheelhouse",
+                "import_source"=>"source",
                 _=>return,
             };
             // Native menu is the authorization boundary, not the remote WebView.

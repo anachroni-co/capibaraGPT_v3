@@ -29,7 +29,8 @@ Reuse the existing managed datasets pipeline and the [transfer roadmap](training
 - [x] Native Runtime menu selects a wheelhouse folder, validates its manifest and records the opaque approved identity in the existing SQLite native input catalog. No browser path registration or file copy; changes require a new selection.
 - [ ] Add explicit upload/download for pinned source, datasets, runtime packages and completed checkpoints; use native input selection where supported.
 - [x] Runtime upload queue in the existing SQLite dispatcher: explicit operator transfer and quota review, separate trusted destination, byte cap, per-wheel checksum progress, manifest and lock verification, no automatic overwrite or retry. Verification-only recovery after explicit confirmation that the remote process stopped.
-- [ ] Add source/checkpoint transfer classes and cancellation/cleanup policy; an incomplete runtime staging remains blocked until reconciled by an operator.
+- [x] Source staging from native-selected clean Git repository: exact tracked commit, bounded temporary Git archive verified against blob IDs (no symlinks, submodules, export omissions or Git history), separate configured root, same transfer queue and verified receipt. No automatic extraction or execution.
+- [ ] Add checkpoint download and cancellation/cleanup policy; an incomplete staging remains blocked until reconciled by an operator.
 - [ ] Exercise interruption, quota exhaustion, hash mismatch and offline behavior.
 
 ### 3. Slurm lifecycle
@@ -83,3 +84,20 @@ without resending" can recover a lost acknowledgement only after the previous
 remote process is confirmed stopped. Partial/conflicting files remain blocked;
 there is no automatic deletion, overwrite or retry. No actual MN5 upload has
 been performed during this implementation.
+
+
+## Source staging profile
+
+To enable code staging, configure `source_transfer_root` (an existing
+canonical absolute directory distinct from runtime and dataset roots) and
+`source_transfer_max_bytes` (approved byte cap), with the dedicated transfer
+alias. The native Runtime y código menu can register a clean Git checkout
+when local Git is installed. Ignore untracked files; all tracked files are
+included, so the operator must review them for secrets before approving.
+The temporary archive is deleted locally after registration and recreated
+at dispatch; the exact revision and archive SHA are revalidated. Git
+export-ignore/export-subst changes, symlinks and submodules fail closed.
+The remote verified receipt contains the commit and manifest digest, not a
+claim that the source is installed, extracted, or ready to train. Existing
+runtime and dataset paths are unchanged. No source upload has yet been made
+against a live HPC endpoint during this implementation.

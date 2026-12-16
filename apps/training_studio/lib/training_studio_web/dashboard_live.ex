@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, runtime_wheelhouses: nil, runtime_transfers: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, runtime_wheelhouses: nil, source_revisions: nil, runtime_transfers: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
     {:ok, if(connected?(socket), do: socket |> refresh() |> load_connectivity(), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -235,6 +235,12 @@ defmodule TrainingStudioWeb.DashboardLive do
       {:error, e} -> {:noreply, assign(socket, runtime_wheelhouses: nil, hpc_error: e)}
     end
   end
+  def handle_event("source_revisions", _, socket) do
+    case ApiClient.request(:get, "/source/revisions") do
+      {:ok, result} -> {:noreply, assign(socket, source_revisions: result, hpc_error: nil)}
+      {:error, e} -> {:noreply, assign(socket, source_revisions: nil, hpc_error: e)}
+    end
+  end
   def handle_event("runtime_transfers", _, socket) do
     case ApiClient.request(:get, "/runtime/transfers") do
       {:ok, result} -> {:noreply, assign(socket, runtime_transfers: result, hpc_error: nil)}
@@ -242,7 +248,7 @@ defmodule TrainingStudioWeb.DashboardLive do
     end
   end
   def handle_event("runtime_stage", %{"input_id" => id, "confirmed" => "yes", "quota_reviewed" => "yes"}, socket) do
-    rows = (socket.assigns.runtime_wheelhouses || %{})["wheelhouses"] || []
+    rows = ((socket.assigns.runtime_wheelhouses || %{})["wheelhouses"] || []) ++ ((socket.assigns.source_revisions || %{})["sources"] || [])
     if Enum.any?(rows, &(&1["id"] == id)) && socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"] do
       case ApiClient.request(:post, "/runtime/transfers", %{input_id: id, confirmed: true, quota_reviewed: true}) do
         {:ok, _} -> {:noreply, assign(socket, runtime_transfers: nil, notice: "Transferencia en cola; actualiza su estado", hpc_error: nil)}
@@ -695,7 +701,7 @@ defmodule TrainingStudioWeb.DashboardLive do
           <article :for={item <- @runtime_wheelhouses["wheelhouses"]}>
             <p>SHA-256: <%= item["manifest_sha256"] %></p>
             <p><%= item["size_bytes"] %> bytes · Selección registrada</p>
-            <form phx-submit="runtime_stage" :if={@runtime_transfers && @runtime_transfers["enabled"]}>
+            <form phx-submit="runtime_stage" :if={@runtime_transfers && @runtime_transfers["target"]}>
               <p>Destino: <%= @runtime_transfers["target"]["alias"] %> · <%= @runtime_transfers["target"]["root"] %> · límite <%= @runtime_transfers["target"]["max_bytes"] %> bytes</p>
               <input type="hidden" name="input_id" value={item["id"]}/>
               <label><input type="checkbox" name="quota_reviewed" value="yes" required/> He revisado la cuota remota y el espacio disponible.</label>
@@ -704,15 +710,32 @@ defmodule TrainingStudioWeb.DashboardLive do
             </form>
           </article>
         </div>
-        <button phx-click="runtime_transfers">Actualizar transferencias de runtime</button>
+        <button phx-click="source_revisions">Consultar revisiones Git autorizadas</button>
+        <div :if={@source_revisions} id="source-revisions">
+          <h3>Código fuente</h3>
+          <p>Selecciona un repositorio limpio en el menú nativo Runtime y código. Se fija el commit y se valida el archivo sin copiarlo de forma permanente. Revisa que los archivos versionados no contengan secretos.</p>
+          <p :if={@source_revisions["sources"] == []}>No hay revisiones Git autorizadas.</p>
+          <article :for={item <- @source_revisions["sources"]}>
+            <p>Commit: <%= item["commit"] %> · <%= item["size_bytes"] %> bytes</p>
+            <p>SHA-256 manifiesto: <%= item["manifest_sha256"] %></p>
+            <form phx-submit="runtime_stage" :if={@runtime_transfers && @runtime_transfers["source_target"]}>
+              <p>Destino: <%= @runtime_transfers["source_target"]["alias"] %> · <%= @runtime_transfers["source_target"]["root"] %> · límite <%= @runtime_transfers["source_target"]["max_bytes"] %> bytes</p>
+              <input type="hidden" name="input_id" value={item["id"]}/>
+              <label><input type="checkbox" name="quota_reviewed" value="yes" required/> He revisado la cuota remota y el espacio disponible.</label>
+              <label><input type="checkbox" name="confirmed" value="yes" required/> Autorizo la subida de esta revisión de código.</label>
+              <button type="submit" disabled={!(@connectivity && @connectivity["remote_enabled"])}>Poner subida de código en cola</button>
+            </form>
+          </article>
+        </div>
+        <button phx-click="runtime_transfers">Actualizar transferencias de runtime y código</button>
         <div :if={@runtime_transfers} id="runtime-transfers">
-          <h3>Transferencias de runtime</h3>
+          <h3>Transferencias de runtime y código</h3>
           <p :if={!@runtime_transfers["enabled"]}>Destino de runtime no configurado; no se puede enviar.</p>
           <p :if={@runtime_transfers["tasks"] == []}>No hay transferencias.</p>
           <article :for={task <- @runtime_transfers["tasks"]}>
             <p>Tarea <%= task["id"] %> · <%= task["state"] %> · <%= task["verified_files"] %> archivos verificados</p>
             <p><%= task["verified_bytes"] %> / <%= task["approved_bytes"] %> bytes verificados</p>
-            <p :if={task["receipt"]}>Recibo SHA-256: <%= task["receipt"]["manifest_sha256"] %> · No instalado</p>
+            <p :if={task["receipt"]}>Recibo SHA-256: <%= task["receipt"]["manifest_sha256"] %> · No instalado ni ejecutado</p>
             <form :if={task["state"] in ["RUNNING", "UNCERTAIN"]} phx-submit="runtime_verify">
               <input type="hidden" name="task_id" value={task["id"]}/>
               <label><input type="checkbox" name="remote_stopped" value="yes" required/> Confirmo que el proceso remoto anterior terminó.</label>
