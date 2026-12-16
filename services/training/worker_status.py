@@ -8,7 +8,7 @@ def worker_status(path):
         db.execute("BEGIN")
         tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         result={}
-        for name,table in (("cpu","cpu_tasks"),("dataset","dataset_tasks")):
+        for name,table in (("cpu","cpu_tasks"),("dataset","dataset_tasks"),("runtime","runtime_tasks")):
             counts={state:0 for state in ("QUEUED","RUNNING","UNCERTAIN","COMPLETED")}
             blocked=[]
             if table in tables:

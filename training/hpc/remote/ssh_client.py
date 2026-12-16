@@ -2,6 +2,9 @@
 import re
 import shlex
 import subprocess
+import hashlib
+import os
+import stat
 from dataclasses import dataclass
 
 
@@ -43,3 +46,34 @@ class SSHClient:
                 "-o","ConnectTimeout=10","-o","ForwardAgent=no","-o","ClearAllForwardings=yes",
                 "-T",self.host_alias,command],stdin=stream,stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,check=True,timeout=timeout)
+
+
+    def upload_verified_file_new(self, path, source, expected_sha256, *, timeout=1800):
+        """Hash the already-open regular local file, then stream it without overwriting."""
+        if not re.fullmatch(r"[a-f0-9]{64}", expected_sha256) or type(timeout) is not int or timeout < 1:
+            raise ValueError("Invalid verified transfer parameters")
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode):
+                raise ValueError("Expected regular approved input")
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+            def identity():
+                current = os.fstat(stream.fileno())
+                return (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns, current.st_ctime_ns)
+            expected = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+            if digest.hexdigest() != expected_sha256 or identity() != expected:
+                raise ValueError("Approved input changed")
+            stream.seek(0)
+            command = shlex.join(["sh", "-c",
+                'parent=$(dirname -- "$1"); canonical=$(realpath -e -- "$parent") && '
+                'test "$canonical" = "$parent" && test ! -e "$1" && test ! -L "$1" && '
+                '(umask 077; set -C; cat > "$1")', "sh", path])
+            subprocess.run(["ssh","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes",
+                "-o","ConnectTimeout=10","-o","ForwardAgent=no","-o","ClearAllForwardings=yes",
+                "-T",self.host_alias,command],stdin=stream,stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,check=True,timeout=timeout)
+            if identity() != expected:
+                raise ValueError("Approved input changed during transfer")

@@ -37,3 +37,14 @@ def test_uncertain_cross_queue_blocks(tmp_path):
     worker=Mock()
     assert dispatch({"dataset_tasks":worker},p)["state"]=="BLOCKED"
     worker.run_one.assert_not_called()
+
+
+def test_runtime_uncertainty_blocks_other_queues(tmp_path):
+    p=setup(tmp_path)
+    with sqlite3.connect(p) as db:
+        db.execute("CREATE TABLE runtime_tasks(state TEXT)")
+        db.execute("INSERT INTO runtime_tasks VALUES ('UNCERTAIN')")
+        db.execute("INSERT INTO cpu_tasks VALUES ('QUEUED')")
+    worker=Mock()
+    assert dispatch({"cpu_tasks":worker},p)=={"state":"BLOCKED","queue":"runtime_tasks"}
+    worker.run_one.assert_not_called()

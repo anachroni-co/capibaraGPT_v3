@@ -16,6 +16,7 @@ from .accounting_journal import AccountingJournal
 from .hpc_profile_view import HPCProfileView
 from .managed_datasets import ManagedDatasets
 from .native_inputs import NativeInputs
+from .runtime_transfer import configured_runtime_queue
 from .dataset_lifecycle import DatasetLifecycle
 from .dataset_transfer import DatasetTransfer
 from .dataset_queue import DatasetQueue
@@ -40,12 +41,14 @@ def app_factory():
     if cfg.get('managed_dataset_root'):
         lifecycle = DatasetLifecycle(catalog, DatasetTransfer(catalog,transfer_transport or transport,cfg['managed_dataset_root']))
         managed = ManagedDatasets(catalog,cfg['managed_dataset_root'])
+    native = NativeInputs(store.path)
+    runtime_queue = configured_runtime_queue(cfg, native, connectivity)
     outbox=SyncOutbox(store.path)
     publication=PublicationService(outbox,connectivity) if cfg.get('github_registry_enabled') is True else None
     return create_app(token=os.environ["CAPIBARA_TRAINING_TOKEN"],
         store=store, profile=profile,
         datasets=cfg.get("datasets",{}), managed_datasets=managed, dataset_lifecycle=lifecycle, dataset_queue=DatasetQueue(lifecycle) if lifecycle else None,
-        connectivity=connectivity, native_inputs=NativeInputs(store.path), cpu_queue=configured_cpu_queue(cfg,ledger,catalog), atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
+        connectivity=connectivity, native_inputs=native, runtime_queue=runtime_queue, cpu_queue=configured_cpu_queue(cfg,ledger,catalog), atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
         sync_outbox=outbox, publication_service=publication, budget_view=BudgetView(registry,profile), accounting_journal=AccountingJournal(store.path),
         profile_view=HPCProfileView(profile,transport,cfg.get("datasets",{}),
             transfer_transport=transfer_transport, transfer_root=cfg.get("managed_dataset_root")),

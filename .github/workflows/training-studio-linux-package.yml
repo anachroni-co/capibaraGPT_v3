@@ -13,6 +13,17 @@ on:
       - 'services/__init__.py'
       - 'training/__init__.py'
       - '.github/workflows/training-studio-linux-package.yml'
+  pull_request:
+    paths:
+      - 'scripts/desktop/**'
+      - 'apps/training_studio_desktop/**'
+      - 'apps/training_studio/**'
+      - 'services/training/**'
+      - 'training/hpc/**'
+      - 'requirements-training-api.txt'
+      - 'services/__init__.py'
+      - 'training/__init__.py'
+      - '.github/workflows/training-studio-linux-package.yml'
 permissions:
   contents: read
 jobs:

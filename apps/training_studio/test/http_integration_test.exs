@@ -31,6 +31,7 @@ defmodule TrainingStudioWeb.HttpIntegrationTest do
     assert render_async(view, 5000) =~ "matches_candidate"
     assert has_element?(view, "#hpc-runtime-inventory td", "jax-cuda12-plugin")
     assert render_click(view, "runtime_wheelhouses") =~ "No hay wheelhouses autorizados."
+    assert render_click(view, "runtime_transfers") =~ "Destino de runtime no configurado"
     assert render_click(view, "budget") =~ "Disponible para reservar: 8.00 GPU-h"
     assert view |> form("form[phx-submit=budget_estimate]", allocation: %{nodes: "1", minutes: "30"}) |> render_submit() =~ "Estimación: 2.00 GPU-h"
 

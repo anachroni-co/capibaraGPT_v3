@@ -28,7 +28,8 @@ Reuse the existing managed datasets pipeline and the [transfer roadmap](training
 - [ ] Verify actual endpoint and per-account quota evidence; extend approved roots for other transfer classes.
 - [x] Native Runtime menu selects a wheelhouse folder, validates its manifest and records the opaque approved identity in the existing SQLite native input catalog. No browser path registration or file copy; changes require a new selection.
 - [ ] Add explicit upload/download for pinned source, datasets, runtime packages and completed checkpoints; use native input selection where supported.
-- [ ] Integrate queue, progress, cancellation/reconciliation and checksum receipts. Stage before publication; reject traversal, symlink escapes, overwrite and unapproved roots. No automatic retries of ambiguous operations.
+- [x] Runtime upload queue in the existing SQLite dispatcher: explicit operator transfer and quota review, separate trusted destination, byte cap, per-wheel checksum progress, manifest and lock verification, no automatic overwrite or retry. Verification-only recovery after explicit confirmation that the remote process stopped.
+- [ ] Add source/checkpoint transfer classes and cancellation/cleanup policy; an incomplete runtime staging remains blocked until reconciled by an operator.
 - [ ] Exercise interruption, quota exhaustion, hash mismatch and offline behavior.
 
 ### 3. Slurm lifecycle
@@ -64,3 +65,21 @@ or verify target ABI, full dependency closure, CUDA compatibility or actual inst
 Do not install from an unverified source. No remote installation or transfer is
 performed by this utility. Transfer receipts, approved remote
 environment creation and actual smoke remain separate gates.
+
+
+## Runtime staging profile (disabled unless explicitly configured)
+
+A trusted deployment profile may add `runtime_transfer_root` (an existing
+canonical absolute directory separate from the dataset root),
+`runtime_transfer_max_bytes` (administrator-approved per-bundle byte cap),
+and a dedicated `transfer_ssh_alias` distinct from the login alias.
+The operator must review real project quota and explicitly approve each upload.
+The byte cap is not quota evidence. The UI lists the target and approved size;
+the same existing local dispatcher handles the queued runtime transfer when
+connectivity is enabled. Files are staged in a new digest directory, per-file
+SHA-256 and exact inventory are verified, and the final receipt does not authorize
+installation. If interrupted, the task blocks dispatch and "verify destination
+without resending" can recover a lost acknowledgement only after the previous
+remote process is confirmed stopped. Partial/conflicting files remain blocked;
+there is no automatic deletion, overwrite or retry. No actual MN5 upload has
+been performed during this implementation.

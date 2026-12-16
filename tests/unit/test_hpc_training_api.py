@@ -192,3 +192,31 @@ def test_wheelhouse_catalog_is_local_authenticated_and_path_free(tmp_path):
     client.headers["Authorization"] = "Bearer " + "x"*40
     assert client.get("/runtime/wheelhouses").json() == {"enabled": True, "wheelhouses": []}
     assert client.post("/runtime/wheelhouses", json={"path": "/private"}).status_code == 405
+
+
+def test_runtime_transfer_requires_explicit_review_and_online(tmp_path):
+    from services.training.connectivity import Connectivity
+    profile = ClusterConfig("acct", "acc", "qos", "/repo", "/venv/python", "/runs", 2, 60, 16, 128)
+    store = ExperimentStore(tmp_path / "db")
+    queue = Mock()
+    queue.enqueue.return_value = 7
+    app = create_app(token="x"*40, store=store, profile=profile, datasets={},
+                     provider_factory=lambda _: Mock(), runtime_queue=queue,
+                     connectivity=Connectivity(store.path))
+    client = TestClient(app)
+    url = "/runtime/transfers"
+    request = {"input_id": "native-wheelhouse-"+"a"*64, "confirmed": True, "quota_reviewed": True}
+    assert client.post(url, json=request).status_code == 401
+    client.headers["Authorization"] = "Bearer " + "x"*40
+    assert client.post(url, json=request).status_code == 409
+    queue.enqueue.assert_not_called()
+    client.post("/connectivity", json={"remote_enabled": True})
+    assert client.post(url, json={"input_id": request["input_id"], "confirmed": True}).status_code == 422
+    queue.enqueue.assert_not_called()
+    result = client.post(url, json=request)
+    assert result.status_code == 202 and result.json()["task_id"] == 7
+    queue.enqueue.assert_called_once_with(request["input_id"], confirmed=True, quota_reviewed=True)
+    assert client.post(url+"/7/verify", json={"remote_stopped": False}).status_code == 422
+    queue.request_verify.assert_not_called()
+    assert client.post(url+"/7/verify", json={"remote_stopped": True}).status_code == 202
+    queue.request_verify.assert_called_once_with(7, remote_stopped=True)

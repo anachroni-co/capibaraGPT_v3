@@ -22,7 +22,7 @@ from .research_dashboard import research_series, comparability
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None, cpu_queue=None, connectivity=None, publication_service=None, native_inputs=None):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None, cpu_queue=None, connectivity=None, publication_service=None, native_inputs=None, runtime_queue=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -194,6 +194,40 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
     def runtime_wheelhouses(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
         return {"enabled": native_inputs is not None,
                 "wheelhouses": native_inputs.wheelhouses(limit, offset) if native_inputs else []}
+
+    @app.get("/runtime/transfers")
+    def runtime_transfers(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+        return {"enabled": runtime_queue is not None,
+                "tasks": runtime_queue.list(limit, offset) if runtime_queue else [],
+                "target": {"alias": runtime_queue.transfer.transport.host_alias, "root": runtime_queue.transfer.root,
+                           "max_bytes": runtime_queue.transfer.max_bytes} if runtime_queue else None}
+
+    @app.post("/runtime/transfers", status_code=202)
+    def enqueue_runtime_transfer(request: dict):
+        require_online()
+        if runtime_queue is None:
+            raise HTTPException(409, "Runtime transfer profile unavailable")
+        if set(request) != {"input_id", "confirmed", "quota_reviewed"}:
+            raise HTTPException(422, "Explicit transfer and quota confirmation required")
+        try:
+            task = runtime_queue.enqueue(request["input_id"], confirmed=request["confirmed"],
+                                         quota_reviewed=request["quota_reviewed"])
+        except (ValueError, TypeError):
+            raise HTTPException(422, "Runtime transfer request rejected") from None
+        return {"task_id": task, "state": "QUEUED"}
+
+    @app.post("/runtime/transfers/{task}/verify", status_code=202)
+    def verify_runtime_transfer(task: int, request: dict):
+        require_online()
+        if runtime_queue is None:
+            raise HTTPException(409, "Runtime transfer profile unavailable")
+        if request != {"remote_stopped": True} or request.get("remote_stopped") is not True:
+            raise HTTPException(422, "Confirm previous remote process stopped")
+        try:
+            runtime_queue.request_verify(task, remote_stopped=True)
+        except ValueError:
+            raise HTTPException(409, "Runtime transfer not eligible for verification") from None
+        return {"task_id": task, "state": "QUEUED"}
 
     @app.get("/hpc/query-coordinator")
     def query_coordinator():
