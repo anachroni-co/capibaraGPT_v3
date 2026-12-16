@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
     {:ok, if(connected?(socket), do: socket |> refresh() |> load_connectivity(), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -21,7 +21,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   end
 
   defp change_connectivity(socket, enabled) do
-    socket = socket |> invalidate_remote() |> assign(connectivity_confirm: false, polling: false, hpc_preflight: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, status: nil)
+    socket = socket |> invalidate_remote() |> assign(connectivity_confirm: false, polling: false, hpc_preflight: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, status: nil)
     case ApiClient.request(:post, "/connectivity", %{remote_enabled: enabled}) do
       {:ok, %{"remote_enabled" => ^enabled} = result} ->
         assign(socket, connectivity: result, connectivity_error: nil)
@@ -127,6 +127,9 @@ defmodule TrainingStudioWeb.DashboardLive do
   defp apply_remote(socket, :hpc_transfer_diagnostics, {:ok, {:ok, result}}) when is_map(result),
     do: assign(socket, hpc_transfer_diagnostics: result, hpc_error: nil)
   defp apply_remote(socket, :hpc_transfer_diagnostics, _), do: assign(socket, hpc_transfer_diagnostics: nil, hpc_error: "Diagnóstico de transferencia no disponible")
+  defp apply_remote(socket, :hpc_runtime_inventory, {:ok, {:ok, result}}) when is_map(result),
+    do: assign(socket, hpc_runtime_inventory: result, hpc_error: nil)
+  defp apply_remote(socket, :hpc_runtime_inventory, _), do: assign(socket, hpc_runtime_inventory: nil, hpc_error: "Inventario del runtime no disponible")
   defp apply_remote(socket, :hpc_preflight, {:ok, {:ok, result}}) when is_map(result),
     do: assign(socket, hpc_preflight: result, hpc_error: nil)
   defp apply_remote(socket, :hpc_preflight, _), do: assign(socket, hpc_preflight: nil, hpc_error: "Diagnóstico no disponible")
@@ -224,6 +227,14 @@ defmodule TrainingStudioWeb.DashboardLive do
     else
       {:noreply, socket |> assign(hpc_transfer_diagnostics: nil, hpc_error: nil)
         |> start_remote(:hpc_transfer_diagnostics, :post, "/hpc/transfer-diagnostics")}
+    end
+  end
+  def handle_event("hpc_runtime_inventory", _, socket) do
+    if socket.assigns.remote_task || !(socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"]) do
+      {:noreply, socket}
+    else
+      {:noreply, socket |> assign(hpc_runtime_inventory: nil, hpc_error: nil)
+        |> start_remote(:hpc_runtime_inventory, :post, "/hpc/runtime-inventory")}
     end
   end
   def handle_event("hpc_preflight", _, socket) do
@@ -624,6 +635,20 @@ defmodule TrainingStudioWeb.DashboardLive do
           </ol>
           <p :for={issue <- @hpc_module_preview["issues"]}><%= issue["kind"] %>: <%= issue["module"] %> <%= issue["related"] || "" %></p>
           <p>No carga módulos, no valida el runtime ni autoriza entrenamientos.</p>
+        </div>
+        <button phx-click="hpc_runtime_inventory" disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}>Comprobar entorno Python/JAX</button>
+        <div :if={@hpc_runtime_inventory} id="hpc-runtime-inventory">
+          <h3>Entorno configurado · candidato CUDA 12</h3>
+          <p>Estado: <%= @hpc_runtime_inventory["status"] %> <%= @hpc_runtime_inventory["reason"] || "" %></p>
+          <p>Python: <%= @hpc_runtime_inventory["python"] || "No disponible" %> · objetivo 3.11</p>
+          <table :if={@hpc_runtime_inventory["packages"] != []}>
+            <thead><tr><th>Paquete</th><th>Objetivo</th><th>Detectado</th><th>Estado</th></tr></thead>
+            <tbody><tr :for={row <- @hpc_runtime_inventory["packages"]}>
+              <td><%= row["package"] %></td><td><%= row["expected"] %></td>
+              <td><%= row["observed"] || "No instalado" %></td><td><%= row["status"] %></td>
+            </tr></tbody>
+          </table>
+          <p>Inventario de metadatos: no importa JAX, no instala paquetes, no verifica GPU ni autoriza entrenamientos.</p>
         </div>
         <button phx-click="hpc_transfer_diagnostics" disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}>Diagnosticar servidor de transferencias</button>
         <div :if={@hpc_transfer_diagnostics} id="hpc-transfer-diagnostics">

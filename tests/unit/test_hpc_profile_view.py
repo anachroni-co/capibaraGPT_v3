@@ -308,3 +308,49 @@ def test_transfer_diagnostics_redacts_failure_and_never_uses_invalid_root():
     assert result["checks"] == {"identity": "unavailable"}
     assert "private" not in str(result)
     login.run.assert_not_called()
+
+
+def test_runtime_inventory_matches_candidate_without_claiming_gpu():
+    import json
+    from services.training.hpc_profile_view import _CANDIDATE_PACKAGES
+    v, transport = setup()
+    transport.run.return_value = json.dumps({"python": "3.11.5", "packages": _CANDIDATE_PACKAGES})
+    result = v.runtime_inventory()
+    assert result["status"] == "matches_candidate"
+    assert result["python_matches"]
+    assert all(row["status"] == "matches" for row in result["packages"])
+    assert not result["imports_verified"] and not result["gpu_verified"]
+    assert not result["runtime_verified"] and not result["submission_authorized"]
+    args = transport.run.call_args.args[0]
+    assert args[:4] == ["/venv/python", "-I", "-B", "-c"]
+    assert "importlib.metadata" in args[4]
+    assert "import jax" not in args[4]
+
+
+def test_runtime_inventory_detects_missing_and_incompatible_packages():
+    import json
+    from services.training.hpc_profile_view import _CANDIDATE_PACKAGES
+    v, transport = setup()
+    versions = {**_CANDIDATE_PACKAGES, "flax": None, "jax": "0.4.30"}
+    transport.run.return_value = json.dumps({"python": "3.9.21", "packages": versions})
+    result = v.runtime_inventory()
+    assert result["status"] == "blocked" and not result["python_matches"]
+    rows = {row["package"]: row["status"] for row in result["packages"]}
+    assert rows["flax"] == "missing" and rows["jax"] == "mismatch"
+    assert not result["runtime_verified"]
+
+
+def test_runtime_inventory_fails_closed_and_redacts():
+    import json
+    import subprocess
+    from services.training.hpc_profile_view import _CANDIDATE_PACKAGES
+    v, transport = setup()
+    for raw in ("x" * 16385, "private path", json.dumps({"python": "3.11.5", "packages": {}}),
+                json.dumps({"python": "3.11.5", "packages": {**_CANDIDATE_PACKAGES, "jax": "/private"}})):
+        transport.run.return_value = raw
+        result = v.runtime_inventory()
+        assert result["status"] == "unavailable"
+        assert not result["runtime_verified"]
+        assert "private" not in str(result)
+    transport.run.side_effect = subprocess.CalledProcessError(1, "/private/python")
+    assert v.runtime_inventory()["reason"] == "configured_python_unavailable"

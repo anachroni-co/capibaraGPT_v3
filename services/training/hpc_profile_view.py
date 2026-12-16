@@ -2,6 +2,7 @@
 from dataclasses import asdict
 import re
 import subprocess
+import json
 from pathlib import PurePosixPath
 
 _IDENTIFIER=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
@@ -178,6 +179,49 @@ def parse_module_batch(raw, names):
     return {name: parse_module_details("\n".join(sections[name]), name) for name in names}
 
 
+# Candidate follows the versions exercised by the CPU JAX CI; CUDA wheels
+# and a real H100 training run still require independent validation.
+_CANDIDATE_PACKAGES = {
+    "jax": "0.4.38", "jaxlib": "0.4.38", "flax": "0.10.2", "optax": "0.2.4",
+    "orbax-checkpoint": "0.11.5", "numpy": "1.26.4",
+    "jax-cuda12-plugin": "0.4.38", "jax-cuda12-pjrt": "0.4.38",
+}
+_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+!_-]{0,79}")
+_RUNTIME_PROBE = """import importlib.metadata as m, json, platform
+names = %r
+packages = {}
+for name in names:
+    try:
+        packages[name] = m.version(name)
+    except m.PackageNotFoundError:
+        packages[name] = None
+print(json.dumps({"python": platform.python_version(), "packages": packages}))
+""" % list(_CANDIDATE_PACKAGES)
+
+
+def parse_runtime_inventory(raw):
+    if len(raw) > 16384:
+        raise ValueError("Runtime inventory too large")
+    result = json.loads(raw)
+    if not isinstance(result, dict) or set(result) != {"python", "packages"}:
+        raise ValueError("Unexpected runtime inventory")
+    version, packages = result["python"], result["packages"]
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,3}", version):
+        raise ValueError("Unexpected Python version")
+    if not isinstance(packages, dict) or set(packages) != set(_CANDIDATE_PACKAGES):
+        raise ValueError("Unexpected package inventory")
+    if any(value is not None and (not isinstance(value, str) or not _VERSION.fullmatch(value))
+           for value in packages.values()):
+        raise ValueError("Unexpected package version")
+    checks = [{"package": name, "expected": expected, "observed": packages[name],
+               "status": "missing" if packages[name] is None else
+                         "matches" if packages[name] == expected else "mismatch"}
+              for name, expected in _CANDIDATE_PACKAGES.items()]
+    python_matches = version.startswith("3.11.")
+    return {"python": version, "python_matches": python_matches, "packages": checks,
+            "status": "matches_candidate" if python_matches and all(c["status"] == "matches" for c in checks) else "blocked"}
+
+
 class HPCProfileView:
     def __init__(self,profile,transport,datasets, *, transfer_transport=None, transfer_root=None):
         self.profile=profile
@@ -311,6 +355,27 @@ class HPCProfileView:
         except Exception:
             result["checks"]["approved_dataset_root"] = "unavailable"
         result["status"] = "partial"
+        return result
+
+
+    def runtime_inventory(self):
+        """Inspect the configured Python executable without importing JAX or installing anything."""
+        result = {"status": "unavailable", "python": None, "python_matches": False,
+                  "packages": [], "candidate": "jax-cuda12-python311",
+                  "runtime_verified": False, "imports_verified": False,
+                  "gpu_verified": False, "submission_authorized": False,
+                  "profile_modified": False}
+        try:
+            # The executable comes solely from the trusted deployment profile.
+            # Isolated mode ignores PYTHONHOME/PYTHONPATH, -B prevents pyc writes.
+            raw = self.transport.run([self.profile.python, "-I", "-B", "-c", _RUNTIME_PROBE])
+            result.update(parse_runtime_inventory(raw))
+        except subprocess.TimeoutExpired:
+            result["reason"] = "ssh_timeout"
+        except subprocess.CalledProcessError:
+            result["reason"] = "configured_python_unavailable"
+        except Exception:
+            result["reason"] = "inventory_unavailable"
         return result
 
     def discover(self):

@@ -149,3 +149,30 @@ def test_transfer_diagnostics_offline_gate(tmp_path):
     assert not result.json()["transfer_authorized"]
     assert transfer.run.call_count == 2
     login.run.assert_not_called()
+
+
+def test_runtime_inventory_requires_auth_and_online(tmp_path):
+    import json
+    from services.training.connectivity import Connectivity
+    from services.training.hpc_profile_view import HPCProfileView, _CANDIDATE_PACKAGES
+    profile = ClusterConfig("acct", "acc", "qos", "/repo", "/venv/python", "/runs", 2, 60, 16, 128)
+    store = ExperimentStore(tmp_path / "db")
+    transport = Mock(host_alias="login")
+    transport.run.return_value = json.dumps({"python": "3.11.5", "packages": _CANDIDATE_PACKAGES})
+    provider = Mock()
+    provider.name = "marenostrum5"
+    app = create_app(token="x"*40, store=store, profile=profile, datasets={},
+                     provider_factory=lambda _: provider, profile_view=HPCProfileView(profile, transport, {}),
+                     connectivity=Connectivity(store.path))
+    client = TestClient(app)
+    url = "/hpc/runtime-inventory"
+    assert client.post(url).status_code == 401
+    client.headers["Authorization"] = "Bearer " + "x"*40
+    assert client.post(url).status_code == 409
+    transport.run.assert_not_called()
+    client.post("/connectivity", json={"remote_enabled": True})
+    result = client.post(url)
+    assert result.status_code == 200 and result.json()["status"] == "matches_candidate"
+    assert not result.json()["runtime_verified"]
+    transport.run.assert_called_once()
+    provider.submit.assert_not_called()

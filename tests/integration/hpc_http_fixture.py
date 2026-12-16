@@ -1,5 +1,6 @@
 """CI-only HTTP fixture. Never imports SSH or submits real compute."""
 import os
+import json
 from pathlib import Path
 from training.hpc.cluster_config import ClusterConfig
 from training.hpc.compute_provider import JobRef, JobState, JobStatus
@@ -9,7 +10,7 @@ from services.training.sync_outbox import SyncOutbox
 from services.training.budget_view import BudgetView
 from training.hpc.experiment_registry import ExperimentRegistry
 from services.training.runtime_evidence import RuntimeEvidenceStore
-from services.training.hpc_profile_view import HPCProfileView
+from services.training.hpc_profile_view import HPCProfileView, _CANDIDATE_PACKAGES
 
 
 class SimulatedProvider:
@@ -63,6 +64,8 @@ class SimulatedModuleTransport:
                     "__CAPIBARA_MODULE_DETAIL__ mkl/2025.2\n/apps/mkl/2025.2.lua:\n"
                     "__CAPIBARA_MODULE_DETAIL__ python/3.11.5-gcc\n/apps/python/3.11.5-gcc.lua:\n"
                     'prereq("mkl")\nprereq("hdf5")')
+        if args[:4] == ["/venv/python", "-I", "-B", "-c"] and len(args) == 5:
+            return json.dumps({"python": "3.11.5", "packages": _CANDIDATE_PACKAGES})
         raise AssertionError("Unexpected simulated command")
 
 

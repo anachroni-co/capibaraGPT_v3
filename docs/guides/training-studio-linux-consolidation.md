@@ -17,7 +17,8 @@ Status: work in progress. This document is the acceptance checklist for the next
 - [x] Include MKL and HDF5 in the existing filtered module inventory.
 - [x] Inspect selected modules' literal Lmod Lua prerequisites, dependencies and conflicts through the Infrastructure panel; bounded metadata parsing, validated identifiers, positional SSH arguments and redacted diagnostics. Unsupported formats or declarations require review. No module text is executed locally.
 - [x] Preview load order for one to eight explicitly selected module versions, with missing/ambiguous requirements, cycles, conflicts and unsupported declarations blocked. No automatic version choice or module loading. Environment provisioning remains pending and requires operator approval.
-- [ ] Support pinned Python/JAX/CUDA dependencies, offline wheelhouse or approved container, and a provenance manifest. Validate installed versions, imports, GPU placement and an optimizer step in an authorized compute job. No install or GPU dispatch on discovery.
+- [x] Compare configured Python's installed package metadata against a pinned candidate CUDA 12 stack via an authenticated read-only diagnostic (no JAX imports or GPU initialization).
+- [ ] Prepare an offline wheelhouse or approved container and a provenance manifest. Validate installed versions, imports, GPU placement and an optimizer step in an authorized compute job. No install or GPU dispatch on discovery.
 - [ ] Expose errors and remote connectivity status through the existing Infrastructure panel without changing a profile implicitly.
 
 ### 2. Managed transfers
@@ -35,6 +36,7 @@ Reuse the existing managed datasets pipeline and the [transfer roadmap](training
 - [ ] With renewed authorized HPC access, run a small one-GPU CapibaraGPT v3 smoke with synthetic data, finite loss, checkpoint and restore evidence. Otherwise mark live validation blocked rather than simulating success.
 
 ### 4. Desktop and packaging
+- [ ] Resolve the Req dependency security advisories reported by Hex (CVE-2026-49755 and CVE-2026-49756); verify patched versions and pin dependency resolution before release.
 - [ ] Validate actual Tauri window and Phoenix LiveView upgrade on both explicit loopback hosts; confirm clicking performs intended actions. Reject unexpected origins and retain authentication.
 - [ ] Verify startup/shutdown, Secret Service, Chrome fallback and state persistence across an upgrade; never put tokens in logs or package artifacts.
 - [ ] Run Python targeted and full HPC tests, mutation/safety tests, Phoenix integration, desktop build and Linux package CI. Build a fresh deb, verify checksum, install and smoke-test on Ubuntu/WSL2.
