@@ -13,6 +13,8 @@ on:
       - 'training/hpc/remote/slurm_client.py'
       - 'tests/evolution_dispatch/**'
       - 'scripts/evolution_dispatch_mutations.py'
+      - 'tests/evolution_consolidation/**'
+      - 'scripts/evolution_consolidation_mutations.py'
       - 'services/training/api.py'
       - 'services/training/app.py'
       - 'services/training/authentication.py'
@@ -65,6 +67,8 @@ on:
       - 'training/hpc/remote/slurm_client.py'
       - 'tests/evolution_dispatch/**'
       - 'scripts/evolution_dispatch_mutations.py'
+      - 'tests/evolution_consolidation/**'
+      - 'scripts/evolution_consolidation_mutations.py'
       - 'services/training/api.py'
       - 'services/training/app.py'
       - 'services/training/authentication.py'
@@ -203,3 +207,8 @@ jobs:
         run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_dispatch -v'
       - name: Delegated evaluation boundary mutations
         run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_dispatch_mutations.py'
+
+      - name: Consolidation and reviewed migration tests
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_consolidation -v'
+      - name: Consolidation boundary mutations
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_consolidation_mutations.py'

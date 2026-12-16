@@ -36,6 +36,8 @@ class ExperimentRegistry:
     def reserve_in_transaction(self, db, experiment_id, gpu_minutes, budget):
         if type(gpu_minutes) is not int or gpu_minutes < 0:
             raise ValueError("Invalid resource reservation")
+        if self._legacy_evaluation_count(db):
+            raise ValueError("External evaluation bindings require budget reconciliation")
         if budget is not None:
             if type(budget) is not int or budget < 1:
                 raise ValueError("Invalid allocation budget")
@@ -90,6 +92,12 @@ class ExperimentRegistry:
         return row[0]
 
     @staticmethod
+    def _legacy_evaluation_count(db):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evolution_dispatches'").fetchone():
+            return 0
+        return db.execute("SELECT COUNT(*) FROM evolution_dispatches").fetchone()[0]
+
+    @staticmethod
     def _has_evaluations(db):
         return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evolution_execution_claims'").fetchone() is not None
 
@@ -139,6 +147,8 @@ class ExperimentRegistry:
         if db.execute("SELECT 1 FROM recovery_reservations WHERE experiment_id=? AND attempt=?",
                       (plan.experiment_id,plan.attempt)).fetchone():
             raise ValueError("Recovery already reserved")
+        if self._legacy_evaluation_count(db):
+            raise ValueError("External evaluation bindings require budget reconciliation")
         if self._used(db) + plan.gpu_minutes > budget:
             raise ValueError("Cumulative reservation budget exceeded")
         db.execute("""INSERT INTO recovery_reservations

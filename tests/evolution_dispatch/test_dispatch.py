@@ -18,6 +18,7 @@ from services.training.budget_view import BudgetView
 from services.training.connectivity import Connectivity
 from services.training.evolution_dispatch import EvaluationDispatch, Readiness
 from services.training.evolution_registry import EvolutionRegistry
+from services.training.evolution_queue import EvaluationQueue
 from training.hpc.cluster_config import ClusterConfig
 from training.hpc.compute_provider import JobRef
 from training.hpc.compute_router import Capability, Target, Task
@@ -32,6 +33,7 @@ class DispatchTests(unittest.TestCase):
         self.path = Path(tmp.name) / "studio.db"
         self.catalog = ArtifactCatalog(self.path)
         self.reg = EvolutionRegistry(self.path)
+        self.queue = EvaluationQueue(self.reg)
         self.policy = Connectivity(self.path)
         self.policy.set(True)
         self.training = ExperimentRegistry(self.path)
@@ -39,6 +41,8 @@ class DispatchTests(unittest.TestCase):
                                  "/runs", 2, 60, 16, 128, 100)
         self.tpu = TPUProfile("project", "zone", "node", "v5e-64", 64, 640)
         self.records, self.spec, _, self.snapshots = fixture()
+        self.manifest = {"version": 1, "datasets": {k: str(i+7)*64 for i,k in enumerate(self.spec["objectives"])}}
+        self.spec["benchmark"] = e.digest(self.manifest)
         self.nodes = []
         for i, record in enumerate(self.records[:3]):
             n = dict(record, kind="full_state", parents=[e.checkpoint(self.nodes[0])] if i else [])
@@ -56,13 +60,14 @@ class DispatchTests(unittest.TestCase):
         self.dispatcher = self.create()
 
     def plan(self, i, target="marenostrum5", minutes=10, devices=4):
-        return self.reg.plan(self.ids[i], self.spec, target, minutes, devices)[0]
+        job = e.request(self.ids[i], self.nodes[i], self.spec, target, minutes, devices)
+        return self.queue.enqueue(self.spec, job, self.manifest)
 
     def adapter(self, target, receipt):
         adapter = Mock()
         adapter.inspect.side_effect = lambda plan: Readiness(
             plan.digest, Capability(target, True, frozenset({Task.LARGE_EVAL}),
-                                    frozenset({self.spec["benchmark"]})))
+                                    frozenset(self.manifest["datasets"].values())))
         adapter.submit.return_value = JobRef(target.value, receipt)
         return adapter
 
@@ -123,10 +128,10 @@ class DispatchTests(unittest.TestCase):
     def test_no_fallback_or_unbound_readiness(self):
         for readiness in (
             Readiness("0"*64, Capability(Target.MARENOSTRUM5, True, frozenset({Task.LARGE_EVAL}),
-                                        frozenset({self.spec["benchmark"]}))),
+                                        frozenset(self.manifest["datasets"].values()))),
             Readiness(self.dispatcher.preview(self.req).digest,
                       Capability(Target.GOOGLE_TPU, True, frozenset({Task.LARGE_EVAL}),
-                                 frozenset({self.spec["benchmark"]}))),
+                                 frozenset(self.manifest["datasets"].values()))),
         ):
             self.gpu_adapter.inspect.side_effect = None
             self.gpu_adapter.inspect.return_value = readiness
@@ -264,7 +269,7 @@ class DispatchTests(unittest.TestCase):
         def inspect(p):
             self.policy.set(False)
             return Readiness(p.digest, Capability(Target.MARENOSTRUM5, True,
-                frozenset({Task.LARGE_EVAL}), frozenset({self.spec["benchmark"]})))
+                frozenset({Task.LARGE_EVAL}), frozenset(self.manifest["datasets"].values())))
         self.gpu_adapter.inspect.side_effect = inspect
         with self.assertRaisesRegex(ValueError, "Remote operations disabled"):
             self.dispatcher.dispatch(self.req, plan.digest, actor="op", reason="review")
@@ -330,7 +335,7 @@ class DispatchTests(unittest.TestCase):
                 db.execute("UPDATE artifacts SET locator='/gpfs/changed' WHERE sha256=?",
                            (self.nodes[0]["artifact"],))
             return Readiness(p.digest, Capability(Target.MARENOSTRUM5, True,
-                frozenset({Task.LARGE_EVAL}), frozenset({self.spec["benchmark"]})))
+                frozenset({Task.LARGE_EVAL}), frozenset(self.manifest["datasets"].values())))
         self.gpu_adapter.inspect.side_effect = inspect
         with self.assertRaisesRegex(ValueError, "during claim"):
             self.dispatcher.dispatch(self.req, plan.digest, actor="op", reason="review")

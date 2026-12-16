@@ -14,14 +14,15 @@ from typing import Protocol
 
 from services.training import evolution as e
 from services.training.connectivity import Connectivity
-from services.training.evolution_registry import encode
+from services.training.evolution_registry import encode, EvolutionRegistry
+from services.training.evolution_queue import EvaluationQueue
+from services.training.evolution_scheduler import job_name, validate_job_id
 from services.training.evolution_journal import EvidenceJournal
 from training.hpc.cluster_config import ClusterConfig
 from training.hpc.compute_provider import JobRef
 from training.hpc.compute_router import Capability, Target, Task, plan_route
 from training.hpc.experiment_registry import ExperimentRegistry
 from training.hpc.providers.google_tpu import TPUProfile
-from training.hpc.remote.slurm_client import job_id
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,7 @@ class EvaluationDispatch:
         self.policy = Connectivity(path)
         self.registry = ExperimentRegistry(path)
         EvidenceJournal(path)
+        self.queue = EvaluationQueue(EvolutionRegistry(path))
         self.adapters = dict(adapters or {})
         self.profiles = {Target.MARENOSTRUM5: mn5, Target.GOOGLE_TPU: tpu}
         e.require(set(self.adapters) <= set(self.profiles), "Unsupported evaluator target")
@@ -105,6 +107,7 @@ class EvaluationDispatch:
         e.validate_request(request, ident, node, spec)
         e.require(e.digest(request) == request_id, "Stored request digest mismatch")
         e.require(node["kind"] == "full_state", "Full-state evaluation required")
+        manifest = self.queue.require_queued(db, request_id, request, spec, node)
         artifact = dict(zip(("sha256", "size_bytes", "owner", "locator"), row[5:]))
         target = Target(request["target"])
         profile = self.profiles[target]
@@ -124,8 +127,9 @@ class EvaluationDispatch:
             budget = profile.max_chip_minutes
         e.require(request["accelerator_minutes"] <= budget, "Evaluation budget exceeded")
         return EvaluationPlan(encode({"version": 1, "request_id": request_id,
-            "request": request, "protocol": spec, "descriptor": node, "artifact": artifact,
-            "deployment": e.digest(asdict(profile)), "cumulative_budget": budget}))
+            "request": request, "protocol": spec, "manifest": manifest,
+            "scheduler_name": job_name(request_id) if target == Target.MARENOSTRUM5 else None,
+            "descriptor": node, "artifact": artifact, "deployment": e.digest(asdict(profile)), "cumulative_budget": budget}))
 
     @staticmethod
     def _no_external_bindings(db):
@@ -133,11 +137,14 @@ class EvaluationDispatch:
             e.require(db.execute("SELECT 1 FROM evolution_dispatches LIMIT 1").fetchone() is None,
                       "External evaluation bindings require budget reconciliation")
 
+    queue_state = staticmethod(EvaluationQueue._dispatch_state)
+
     @classmethod
     def _unclaimed(cls, db, request_id):
         cls._no_external_bindings(db)
         e.require(db.execute("SELECT 1 FROM evolution_execution_claims WHERE request_id=?",
                              (request_id,)).fetchone() is None, "Evaluation already claimed")
+        e.require(cls.queue_state(db, request_id) != "LEGACY_EVIDENCE", "Historical evaluation requires a new request identity")
         e.require(db.execute("SELECT 1 FROM evolution_bundles WHERE request_id=?",
                              (request_id,)).fetchone() is None, "Existing evidence requires a new request identity")
 
@@ -154,10 +161,10 @@ class EvaluationDispatch:
         readiness = self.adapters[target].inspect(plan)
         e.require(isinstance(readiness, Readiness) and readiness.plan_digest == plan.digest,
                   "Evaluation readiness not bound to plan")
-        route = plan_route(Task.LARGE_EVAL, data["protocol"]["benchmark"],
-                           (readiness.capability,), preferred=target)
-        e.require(route.selected == target and route.requires_confirmation,
-                  "Evaluation target or benchmark not ready")
+        for dataset in data["manifest"]["datasets"].values():
+            route = plan_route(Task.LARGE_EVAL, dataset, (readiness.capability,), preferred=target)
+            e.require(route.selected == target and route.requires_confirmation,
+                      "Evaluation target or benchmark not ready")
         return plan
 
     def dispatch(self, request_id, expected_plan_digest, *, actor, reason):
@@ -204,7 +211,7 @@ class EvaluationDispatch:
                   re.fullmatch(r"[A-Za-z0-9_-]{1,128}", ref.scheduler_id),
                   "Invalid evaluation scheduler ID")
         if target == Target.MARENOSTRUM5:
-            job_id(ref.scheduler_id)
+            validate_job_id(ref.scheduler_id)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             e.require(target != Target.MARENOSTRUM5 or not (

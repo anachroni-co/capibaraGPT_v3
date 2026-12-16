@@ -60,6 +60,23 @@ def main(argv=None):
     review = subs.add_parser("stage-descriptor", help="Stage locally reviewed checkpoint metadata without a snapshot")
     review.add_argument("database")
     review.add_argument("descriptor")
+    queue = subs.add_parser("queue-add", help="Register reviewed benchmark manifest and request")
+    for arg in ("database", "protocol", "request", "manifest"):
+        queue.add_argument(arg)
+    queue.add_argument("priority", type=int, nargs="?", default=50)
+    queue_list = subs.add_parser("queue-list")
+    queue_list.add_argument("database")
+    queue_cancel = subs.add_parser("queue-cancel")
+    queue_cancel.add_argument("database")
+    queue_cancel.add_argument("request_id")
+    mp = subs.add_parser("migration-preview", help="Read-only review of legacy database and exact snapshots")
+    mp.add_argument("source")
+    mp.add_argument("snapshots")
+    mc = subs.add_parser("migration-copy", help="Create a new offline runtime database; never replace the source")
+    mc.add_argument("source")
+    mc.add_argument("destination")
+    mc.add_argument("snapshots")
+    mc.add_argument("--reviewed-digest", required=True)
     args = parser.parse_args(argv)
     if args.command == "bind":
         result = {"id": from_snapshot(read(args.checkpoint), read(args.snapshot))}
@@ -70,6 +87,24 @@ def main(argv=None):
     elif args.command == "stage-descriptor":
         from .evolution_monitor import ReviewedDescriptors
         result = {"staged": ReviewedDescriptors(args.database).stage(read(args.descriptor))}
+    elif args.command.startswith("queue-"):
+        from .evolution_registry import EvolutionRegistry
+        from .evolution_queue import EvaluationQueue
+        queue = EvaluationQueue(EvolutionRegistry(args.database))
+        if args.command == "queue-add":
+            result = {"request_id": queue.enqueue(read(args.protocol), read(args.request),
+                                                   read(args.manifest), args.priority)}
+        elif args.command == "queue-list":
+            result = {"items": queue.list()}
+        else:
+            queue.cancel(args.request_id)
+            result = {"cancelled": args.request_id}
+    elif args.command == "migration-preview":
+        from .evolution_migration import preview
+        result = preview(args.source, read(args.snapshots))
+    elif args.command == "migration-copy":
+        from .evolution_migration import migrate_copy
+        result = migrate_copy(args.source, args.destination, read(args.snapshots), args.reviewed_digest)
     elif args.command == "rank-registered":
         result = rank_registered(args.database, read(args.protocol), read(args.selected_bundles))
     else:

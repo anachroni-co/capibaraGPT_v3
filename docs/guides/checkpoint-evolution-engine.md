@@ -410,3 +410,86 @@ dispatch until their commitments are reconciled. A reviewed migration and
 API/CLI/schema reconciliation (including benchmark manifest dataset
 capabilities, queue cancellation and scheduler accounting) is required before
 consolidation. No automatic import, budget release, or merge into main.
+
+## Phase 4.4b — canonical queue and reviewed offline migration
+
+Audit pinned to main commit `27c491bf3da22ea8aeeec808cd1b77a82c20e1d5`
+and runtime commit `dc93b68fe8c8c6bbfc31a4a7450def843267ed90`.
+Both branches implement the same immutable checkpoint/protocol/request IDs
+(their pure `evolution.py` files are identical). Main adds a v1 EvolutionStore
+without the snapshot column, metadata reports/ranking history, advisory queue,
+external scheduler bindings and observations. Runtime already has the
+canonical snapshot-backed registry, independent physical evidence bundles,
+approval/revocation, monitor, live API and shared execution reservations.
+
+The advisory `EvaluationQueue` (main's validation, purpose-overlap
+recommendation, priority and batch planning) is ported onto the runtime
+registry. It uses the same queue table/payload and inserts the deterministic
+request in the same SQLite transaction. Existing runtime requests have to
+be explicitly queued with a benchmark manifest before dispatch; automated
+monitor planning is not authorization. The manifest's category-to-dataset
+digests must match the protocol's benchmark identity. Preflight requires
+`Task.LARGE_EVAL` capability for **each** manifest dataset, not just the
+manifest hash. Cancellation before reservation is permanent; cancellation
+and a dispatch claim use the same local transaction boundary. Queue status
+distinguishes local SUBMITTING/SUBMITTED, legacy binding/evidence, and
+unapproved evidence. Preview remains advisory and uses the existing shared
+budget, blocks unresolved external bindings or uncertain evaluation claims,
+and leaves TPU evaluation planning disabled. Dispatch remains local,
+explicit, adapter-injected and disabled in production by default.
+
+Main's `evolution_scheduler.py` is reused unchanged: the MN5 plan includes
+its canonical request-derived Slurm job name and validates the numeric
+receipt. The same scheduler parser validates historical observations during
+migration. No second scheduler parser/store is implemented. Live accounting
+observation for runtime claims and completion-required evidence approval
+remain a subsequent gate: SUBMITTED is not scheduler completion.
+
+### Offline migration (no in-place upgrade)
+
+Stop the old controller and keep an independently backed-up source database.
+Supply the exact canonical v2 snapshots previously obtained from the registry,
+as a JSON object mapping snapshot digest to manifest. Preview strictly
+validates the v1 schema, artifact catalog links, snapshot contents, DAG,
+request IDs, queue manifests, historical report hashes, binding IDs,
+scheduler observations and ranking hashes. A SQLite consistent backup
+includes committed WAL data; the review digest includes a logical dump of the
+**whole** source, so any logical source change invalidates confirmation.
+
+```bash
+python -m services.training.evolution_cli migration-preview legacy.db snapshots.json
+python -m services.training.evolution_cli migration-copy legacy.db runtime-copy.db snapshots.json --reviewed-digest REVIEW_SHA256
+```
+
+The source is opened in read-only mode; the copy is created in a private
+temporary directory, migrated transactionally and linked atomically to a
+**new** output filename without overwriting existing files. It retains all
+training reservations, catalog entries and historical tables, adds the exact
+snapshot column and canonical request records, marks the legacy schema v2
+(to reject old writers), and resets connectivity to offline. No legacy
+report, ranking or accounting record becomes an approved runtime bundle;
+a legacy evidence request cannot be rerun under the same identity.
+External evaluation binding rows remain intact and block evaluation,
+training and recovery reservations until resource reconciliation; the
+budget projection displays unknown remaining capacity. Do not start a new
+controller against the copy until old controllers/workers are stopped and
+all historical/in-flight jobs and deployment settings are independently
+reconciled. The destination contains sensitive local metadata just as the
+source does; keep it private. No weights, external services or credentials
+are transferred by this operation.
+
+Local queue operations (no network):
+```bash
+python -m services.training.evolution_cli queue-add runtime-copy.db protocol.json request.json manifest.json 50
+python -m services.training.evolution_cli queue-list runtime-copy.db
+python -m services.training.evolution_cli queue-cancel runtime-copy.db REQUEST_SHA256
+```
+
+The remaining independent main changes (`EvolutionStore`, historical
+ranking CLI, integrity/Orbax verification and source-snapshot fix) are not
+blindly duplicated or merged. Historical metadata is preserved without
+claiming equivalence to runtime restore/numeric evidence. A subsequent
+branch reconciliation must map the remaining main functions to the
+runtime integrity/restore modules and connect the scheduler observation
+to the confirmed runtime claim. Main is not modified, no migration is
+run on a real Studio database and no real HPC/TPU job is dispatched.
