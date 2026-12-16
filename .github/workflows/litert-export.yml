@@ -59,8 +59,8 @@ jobs:
       TF_NUM_INTEROP_THREADS: '1'
       TF_NUM_INTRAOP_THREADS: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - run: pip install tensorflow-cpu==2.18.0 'jax[cpu]==0.4.38' flax==0.10.2 optax==0.2.4 pytest
