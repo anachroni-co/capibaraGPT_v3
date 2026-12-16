@@ -103,8 +103,11 @@ def build_source_snapshot(directory, archive_path):
             observed.add(member.name)
     if observed != set(records) or _identity(root) != sha:
         raise ValueError("Source revision changed or archive omitted tracked files")
+    archive_hash = hashlib.sha256()
     with archive_path.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            archive_hash.update(block)
+    digest = archive_hash.hexdigest()
     manifest = {"schema": "capibara-source-v1", "commit": sha, "worktree_clean": True,
                 "archive_sha256": digest, "total_bytes": size, "tracked_files": len(records)}
     digest = hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
