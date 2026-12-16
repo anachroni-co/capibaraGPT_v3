@@ -4,6 +4,7 @@ import re
 import subprocess
 import json
 from pathlib import PurePosixPath
+from .runtime_wheelhouse import CANDIDATE_PACKAGES as _CANDIDATE_PACKAGES
 
 _IDENTIFIER=re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
 
@@ -181,11 +182,6 @@ def parse_module_batch(raw, names):
 
 # Candidate follows the versions exercised by the CPU JAX CI; CUDA wheels
 # and a real H100 training run still require independent validation.
-_CANDIDATE_PACKAGES = {
-    "jax": "0.4.38", "jaxlib": "0.4.38", "flax": "0.10.2", "optax": "0.2.4",
-    "orbax-checkpoint": "0.11.5", "numpy": "1.26.4",
-    "jax-cuda12-plugin": "0.4.38", "jax-cuda12-pjrt": "0.4.38",
-}
 _VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+!_-]{0,79}")
 _RUNTIME_PROBE = """import importlib.metadata as m, json, platform
 names = %r

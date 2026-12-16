@@ -1,0 +1,10 @@
+# Candidate top-level requirements, not a fully resolved lock or GPU certification.
+# Download on a compatible Linux x86_64 Python 3.11 host into a new wheelhouse.
+jax[cuda12]==0.4.38
+jaxlib==0.4.38
+flax==0.10.2
+optax==0.2.4
+orbax-checkpoint==0.11.5
+numpy==1.26.4
+jax-cuda12-plugin==0.4.38
+jax-cuda12-pjrt==0.4.38

@@ -18,7 +18,8 @@ Status: work in progress. This document is the acceptance checklist for the next
 - [x] Inspect selected modules' literal Lmod Lua prerequisites, dependencies and conflicts through the Infrastructure panel; bounded metadata parsing, validated identifiers, positional SSH arguments and redacted diagnostics. Unsupported formats or declarations require review. No module text is executed locally.
 - [x] Preview load order for one to eight explicitly selected module versions, with missing/ambiguous requirements, cycles, conflicts and unsupported declarations blocked. No automatic version choice or module loading. Environment provisioning remains pending and requires operator approval.
 - [x] Compare configured Python's installed package metadata against a pinned candidate CUDA 12 stack via an authenticated read-only diagnostic (no JAX imports or GPU initialization).
-- [ ] Prepare an offline wheelhouse or approved container and a provenance manifest. Validate installed versions, imports, GPU placement and an optimizer step in an authorized compute job. No install or GPU dispatch on discovery.
+- [x] Local wheelhouse fingerprint and hash-lock generation for the candidate stack (no transfer/install; dependency closure and GPU compatibility not established). See below.
+- [ ] Prepare an actual offline wheelhouse or approved container and validate dependency closure and provenance before installation. Validate installed versions, imports, GPU placement and an optimizer step in an authorized compute job. No install or GPU dispatch on discovery.
 - [ ] Expose errors and remote connectivity status through the existing Infrastructure panel without changing a profile implicitly.
 
 ### 2. Managed transfers
@@ -44,3 +45,21 @@ Reuse the existing managed datasets pipeline and the [transfer roadmap](training
 
 ## Exit criteria
 Every check has evidence or an explicit blockade. A candidate package is reproducible and usable locally even when HPC is unavailable. Actual HPC submission, training and transfers are never declared validated solely from mocked tests or workshop observations. No secrets in code, fixtures, PR or artifacts.
+
+
+## Local offline runtime preparation (candidate, operator CLI)
+
+On an authorized Linux amd64 Python 3.11 workstation, download into a **new empty**
+directory with the candidate top-level requirements:
+```bash
+python3.11 -m pip download --only-binary=:all: -r requirements-training-hpc-cuda12.txt -d "$HOME/capibara-wheelhouse"
+python3.11 -m services.training.runtime_wheelhouse "$HOME/capibara-wheelhouse" --format bundle > "$HOME/capibara-wheelhouse-bundle.json"
+```
+Keep outputs outside the wheelhouse. The bundle contains the manifest and lock
+from the same scan. Revalidate the manifest before transfer and use the exact hash lock.
+The utility refuses links, duplicate distributions, mismatched wheel metadata,
+non-wheel files and missing candidate versions; it does not authenticate publishers
+or verify target ABI, full dependency closure, CUDA compatibility or actual installation.
+Do not install from an unverified source. No remote installation or transfer is
+performed by this utility. Native selector, transfer receipts, approved remote
+environment creation and actual smoke remain separate gates.
