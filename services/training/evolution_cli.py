@@ -17,7 +17,25 @@ def read(path):
         return json.load(stream, object_pairs_hook=unique)
 
 
-def main():
+def rank_registered(path, spec, selected):
+    from .evolution import protocol, require
+    from .evolution_registry import EvolutionRegistry
+    from .evolution_journal import EvidenceJournal
+    from .evolution_evidence import runtime_selection
+    records, snapshots = EvolutionRegistry(path).inventory()
+    approved = EvidenceJournal(path).approved()
+    require(type(selected) is dict, "Explicit checkpoint-to-bundle mapping required")
+    bundles = {}
+    for checkpoint_id, bundle_id in selected.items():
+        require(bundle_id in approved, "Bundle not actively approved")
+        bundle = approved[bundle_id]
+        require(bundle["request"]["checkpoint"] == checkpoint_id, "Bundle checkpoint mismatch")
+        require(bundle["request"]["protocol"] == protocol(spec), "Bundle protocol mismatch")
+        bundles[checkpoint_id] = bundle
+    return runtime_selection(records, spec, bundles, set(selected.values()), snapshots)
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
     bind = subs.add_parser("bind")
@@ -35,13 +53,19 @@ def main():
     rank.add_argument("evidence")
     rank.add_argument("approved_digests")
     rank.add_argument("snapshots")
-    args = parser.parse_args()
+    strict = subs.add_parser("rank-registered", help="Rank explicitly selected active approvals")
+    strict.add_argument("database")
+    strict.add_argument("protocol")
+    strict.add_argument("selected_bundles")
+    args = parser.parse_args(argv)
     if args.command == "bind":
         result = {"id": from_snapshot(read(args.checkpoint), read(args.snapshot))}
     elif args.command == "plan":
         record = read(args.checkpoint)
         result = request(checkpoint(record), record, read(args.protocol), args.target,
                          args.minutes, args.devices)
+    elif args.command == "rank-registered":
+        result = rank_registered(args.database, read(args.protocol), read(args.selected_bundles))
     else:
         result = selection(read(args.records), read(args.protocol), read(args.evidence),
                            frozenset(read(args.approved_digests)), read(args.snapshots))
