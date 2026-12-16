@@ -8,6 +8,8 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from . import evolution as e
+from .artifact_catalog import ArtifactCatalog
+from .evolution_integrity import inspect_weights
 
 
 def canonical(value):
@@ -84,11 +86,26 @@ class EvolutionStore:
                        (receipt, ident, e.protocol(spec), canonical(payload)))
             return receipt
 
-    def rank(self, spec, receipts, snapshots):
+    def rank(self, spec, receipts, snapshots, *, verify_files=False):
         """Explicit one-receipt-per-checkpoint selection, immutable ranking history."""
         e.require(type(receipts) is list and len(receipts) == len(set(receipts)), "Duplicate receipt")
+        verified, blocked = {}, {}
+        if verify_files:
+            # Never keep a SQLite write transaction open while hashing model bytes.
+            with self.transaction() as db:
+                candidates = self._records(db)
+            catalog = ArtifactCatalog(self.path)
+            for node in candidates:
+                ident = e.checkpoint(node)
+                try:
+                    verified[ident] = inspect_weights(node, catalog.lookup(node["artifact"]))
+                except (ValueError, OSError, UnicodeError, RecursionError) as exc:
+                    blocked[ident] = str(exc) if type(exc) is ValueError else "Artifact inspection failed"
         with self.transaction() as db:
             records = self._records(db)
+            if verify_files:
+                e.require({e.checkpoint(n) for n in records} == set(verified) | set(blocked),
+                          "Registration changed during inspection; retry")
             evidence, approved = {}, set()
             for receipt in receipts:
                 row = db.execute("SELECT checkpoint,protocol,payload FROM evolution_evaluations WHERE id=?",
@@ -103,10 +120,14 @@ class EvolutionStore:
                           "Ambiguous checkpoint receipt selection")
                 evidence[ident] = {k: payload[k] for k in ("request", "report")}
                 approved.add(payload["approved_digest"])
+            if verify_files:
+                evidence = {i: v for i, v in evidence.items() if i in verified}
             projection = e.selection(records, spec, evidence, approved, snapshots)
             # Convert tuple-valued cohort keys to canonical JSON representation.
             result = json.loads(canonical({"version": 1, "checkpoints": sorted(e.checkpoint(n) for n in records),
                                            "receipts": sorted(receipts), "projection": projection}))
+            if verify_files:
+                result.update(version=2, integrity_verified=verified, integrity_blocked=blocked)
             ident = e.digest(result)
             db.execute("INSERT OR IGNORE INTO evolution_rankings VALUES (?,?)", (ident, canonical(result)))
             return {"id": ident, **result}

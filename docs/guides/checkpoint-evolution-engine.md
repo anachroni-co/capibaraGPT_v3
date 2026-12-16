@@ -188,3 +188,36 @@ require prior registry_reader validation; the CLI does not fetch manifests.
 No private publication, automatic evaluation dispatch, TPU allocation,
 actual tensor verification or UI wiring is enabled in phase 4b. Those
 remain separate acceptance gates. The 2,000-record lineage limit still applies.
+
+## Phase 4c.1 — physical weight verification
+
+The explicit verified ranking mode reuses catalog locators for locally mounted
+single-file SafeTensors floating weights (F16, BF16, F32, F64). It streams bytes
+in bounded chunks, verifies exact SHA-256 and catalog size, checks header
+bounds, contiguous offsets, shape/dtype schema hash, scalar parameter count
+and each floating-point exponent for NaN/Inf. The tensor schema identity for
+this format is the Evolution canonical digest of a mapping from tensor name to
+{"dtype": dtype, "shape": dimensions}; parameter count is the sum of tensor
+element counts. No pickle loading, model allocation, or remote transfer.
+The final path must not be a symlink; parent directories and catalog contents
+are trusted operator configuration. The artifact should be immutable while
+being evaluated. Verification checks file metadata before and after the read;
+it is an observation at inspection time, not an indefinite integrity guarantee.
+
+```bash
+python3 -m services.training.evolution_cli rank-verified studio.db protocol.json receipts.json snapshots.json
+```
+
+The version 2 ranking stores exact verification records and blocked reasons
+alongside its projection. A blocked artifact cannot contribute to champions,
+Pareto or composition candidates even when the evaluator previously asserted
+integrity and finiteness. Earlier version 1 rankings remain historical metadata
+projections and are not verified or promotion authorizations. Physical reads
+occur outside the SQLite write transaction; a changed descriptor set requires
+retry. The CLI remains operator-only.
+
+This phase intentionally rejects full-state Orbax directories, sharded
+SafeTensors, adapter files and remote GCS objects rather than interpreting
+them as verified single-file weights. The existing JAX restore implementation
+must be used for a future full-state verification adapter. No independent
+scheduler receipt authentication or real benchmark run is delivered here.

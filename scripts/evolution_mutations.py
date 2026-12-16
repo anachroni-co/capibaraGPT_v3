@@ -34,7 +34,20 @@ STORE_MUTANTS = {
     "approval binding": ('e.digest(report) == approved_digest', 'True'),
     "receipt integrity": ('e.digest(payload) == receipt', 'True'),
     "receipt ambiguity": ('and ident not in evidence', 'and True'),
+    "verified ranking gate": ('if i in verified}', 'if True}'),
     "ranking integrity": ('e.digest(payload) == ident', 'True'),
+}
+
+
+INTEGRITY_MUTANTS = {
+    "exact artifact bytes": ('sha.hexdigest() == node["artifact"]', 'True'),
+    "tensor finiteness": ('(value[0] & mask) != mask', 'True'),
+    "tensor schema": ('e.digest(schema) == node["tensors"]', 'True'),
+    "parameter count": ('count == node["parameters"]', 'True'),
+    "byte offsets": ('start == pos', 'True'),
+    "trailing bytes": ('pos == before.st_size - 8 - size and not stream.read(1)', 'True'),
+    "supported checkpoint kind": ('node["kind"] == "weights"', 'True'),
+    "local catalog ownership": ('artifact["owner"] in ("local", "gpfs")', 'True'),
 }
 
 
@@ -43,7 +56,7 @@ def run():
         path = Path(tmp)
         dest = path / "services/training"
         dest.mkdir(parents=True)
-        for name in ("evolution.py", "evolution_store.py", "artifact_catalog.py"):
+        for name in ("evolution.py", "evolution_store.py", "artifact_catalog.py", "evolution_integrity.py"):
             shutil.copyfile(ROOT / "services/training" / name, dest / name)
         shutil.copytree(ROOT / "tests/evolution", path / "tests", ignore=shutil.ignore_patterns("__pycache__"))
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(path))
@@ -60,7 +73,8 @@ def run():
             raise RuntimeError("Missing baseline test count")
         survived = []
         total = 0
-        for filename, mutants in (("evolution.py", MUTANTS), ("evolution_store.py", STORE_MUTANTS)):
+        for filename, mutants in (("evolution.py", MUTANTS), ("evolution_store.py", STORE_MUTANTS),
+                                  ("evolution_integrity.py", INTEGRITY_MUTANTS)):
             module = dest / filename
             source = module.read_text()
             for name, (old, new) in mutants.items():
