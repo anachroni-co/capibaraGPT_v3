@@ -102,6 +102,81 @@ def parse_module_details(raw, name):
             "manual_review_required": review}
 
 
+def valid_module_selection(names):
+    return (isinstance(names, list) and 1 <= len(names) <= 8 and
+            all(valid_module_name(name) for name in names) and len(set(names)) == len(names))
+
+
+def module_load_preview(details):
+    """Plan only against explicitly selected, observed versions.
+
+    A family-only dependency matches one chosen version; never infer a default.
+    Conflicts with the module itself are normal Lmod declarations.
+    """
+    names = sorted(details)
+    issues = []
+    edges = {name: set() for name in names}
+
+    def matches(requirement, candidate):
+        return requirement == candidate or ("/" not in requirement and
+            candidate.split("/", 1)[0].lower() == requirement.lower())
+
+    for name in names:
+        metadata = details[name]
+        same_family = [other for other in names if other != name and
+                       other.split("/", 1)[0].lower() == name.split("/", 1)[0].lower()]
+        for other in same_family:
+            issues.append({"kind": "multiple_versions", "module": name, "related": other})
+        if metadata["manual_review_required"]:
+            issues.append({"kind": "manual_review", "module": name})
+        for requirement in sorted(set(metadata["prerequisites"] + metadata["dependencies"])):
+            candidates = [other for other in names if matches(requirement, other)]
+            if len(candidates) != 1:
+                issues.append({"kind": "missing" if not candidates else "ambiguous",
+                               "module": name, "related": requirement})
+            else:
+                edges[name].add(candidates[0])
+        for other in names:
+            if other == name:
+                continue
+            if (any(matches(conflict, other) for conflict in metadata["conflicts"]) or
+                    set(metadata["families"]) & set(details[other]["families"])):
+                issues.append({"kind": "conflict", "module": name, "related": other})
+
+    order = []
+    remaining = set(names)
+    while remaining:
+        ready = sorted(name for name in remaining if not edges[name] & remaining)
+        if not ready:
+            issues.append({"kind": "cycle", "module": sorted(remaining)[0]})
+            break
+        order.extend(ready)
+        remaining.difference_update(ready)
+    return {"status": "blocked" if issues else "preview",
+            "order": [] if issues else order, "issues": issues}
+
+
+_MODULE_MARKER = "__CAPIBARA_MODULE_DETAIL__ "
+
+
+def parse_module_batch(raw, names):
+    if len(raw) > 262144:
+        raise ValueError("Module response too large")
+    sections = {}
+    current = None
+    for line in raw.splitlines():
+        if line.startswith(_MODULE_MARKER):
+            current = line[len(_MODULE_MARKER):]
+            if current not in names or current in sections:
+                raise ValueError("Unexpected module section")
+            sections[current] = []
+        elif current is not None:
+            sections[current].append(line)
+    if set(sections) != set(names):
+        raise ValueError("Incomplete module metadata")
+    return {name: parse_module_details("\n".join(sections[name]), name) for name in names}
+
+
 class HPCProfileView:
     def __init__(self,profile,transport,datasets):
         self.profile=profile
@@ -165,6 +240,29 @@ class HPCProfileView:
                 'LC_ALL=C TERM=dumb module show "$1" 2>&1', "studio-module", name])
             result.update(parse_module_details(raw, name))
             result["status"] = "passed"
+        except subprocess.TimeoutExpired:
+            result["reason"] = "ssh_timeout"
+        except subprocess.CalledProcessError:
+            result["reason"] = "remote_command_failed"
+        except Exception:
+            result["reason"] = "metadata_unavailable"
+        return result
+
+
+    def preview_modules(self, names):
+        if not valid_module_selection(names):
+            raise ValueError("Invalid module selection")
+        result = {"status": "unavailable", "order": [], "issues": [],
+                  "runtime_verified": False, "profile_modified": False,
+                  "submission_authorized": False}
+        try:
+            # One bounded SSH command; names are positional arguments, never script text.
+            raw = self.transport.run(["bash", "-lc",
+                'export LC_ALL=C TERM=dumb; for name in "$@"; do '
+                'printf "\\n__CAPIBARA_MODULE_DETAIL__ %s\\n" "$name"; '
+                'module show "$name" 2>&1 || exit 1; done',
+                "studio-module-preview", *names])
+            result.update(module_load_preview(parse_module_batch(raw, names)))
         except subprocess.TimeoutExpired:
             result["reason"] = "ssh_timeout"
         except subprocess.CalledProcessError:

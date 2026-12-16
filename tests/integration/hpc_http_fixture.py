@@ -58,6 +58,11 @@ class SimulatedModuleTransport:
         if args == ["bash", "-lc", 'LC_ALL=C TERM=dumb module show "$1" 2>&1',
                     "studio-module", "python/3.11.5-gcc"]:
             return '/apps/python/3.11.5-gcc.lua:\nprereq("mkl")\nprereq("hdf5")'
+        if args[:2] == ["bash", "-lc"] and args[3:] == ["studio-module-preview", "hdf5/1.14.1-2", "mkl/2025.2", "python/3.11.5-gcc"]:
+            return ("__CAPIBARA_MODULE_DETAIL__ hdf5/1.14.1-2\n/apps/hdf5/1.14.1-2.lua:\n"
+                    "__CAPIBARA_MODULE_DETAIL__ mkl/2025.2\n/apps/mkl/2025.2.lua:\n"
+                    "__CAPIBARA_MODULE_DETAIL__ python/3.11.5-gcc\n/apps/python/3.11.5-gcc.lua:\n"
+                    'prereq("mkl")\nprereq("hdf5")')
         raise AssertionError("Unexpected simulated command")
 
 

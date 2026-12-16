@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
     {:ok, if(connected?(socket), do: socket |> refresh() |> load_connectivity(), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -21,7 +21,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   end
 
   defp change_connectivity(socket, enabled) do
-    socket = socket |> invalidate_remote() |> assign(connectivity_confirm: false, polling: false, hpc_preflight: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, status: nil)
+    socket = socket |> invalidate_remote() |> assign(connectivity_confirm: false, polling: false, hpc_preflight: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, status: nil)
     case ApiClient.request(:post, "/connectivity", %{remote_enabled: enabled}) do
       {:ok, %{"remote_enabled" => ^enabled} = result} ->
         assign(socket, connectivity: result, connectivity_error: nil)
@@ -121,6 +121,9 @@ defmodule TrainingStudioWeb.DashboardLive do
   defp apply_remote(socket, :hpc_module_details, {:ok, {:ok, result}}) when is_map(result),
     do: assign(socket, hpc_module_details: result, hpc_error: nil)
   defp apply_remote(socket, :hpc_module_details, _), do: assign(socket, hpc_module_details: nil, hpc_error: "Metadatos de módulo no disponibles")
+  defp apply_remote(socket, :hpc_module_preview, {:ok, {:ok, result}}) when is_map(result),
+    do: assign(socket, hpc_module_preview: result, hpc_error: nil)
+  defp apply_remote(socket, :hpc_module_preview, _), do: assign(socket, hpc_module_preview: nil, hpc_error: "Vista previa no disponible")
   defp apply_remote(socket, :hpc_preflight, {:ok, {:ok, result}}) when is_map(result),
     do: assign(socket, hpc_preflight: result, hpc_error: nil)
   defp apply_remote(socket, :hpc_preflight, _), do: assign(socket, hpc_preflight: nil, hpc_error: "Diagnóstico no disponible")
@@ -185,7 +188,7 @@ defmodule TrainingStudioWeb.DashboardLive do
     if socket.assigns.remote_task || !(socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"]) do
       {:noreply, socket}
     else
-      {:noreply, socket |> assign(hpc_software: nil, hpc_module_details: nil, hpc_error: nil)
+      {:noreply, socket |> assign(hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_error: nil)
         |> start_remote(:hpc_software, :post, "/hpc/software")}
     end
   end
@@ -199,6 +202,19 @@ defmodule TrainingStudioWeb.DashboardLive do
     end
   end
   def handle_event("hpc_module_details", _, socket), do: {:noreply, socket}
+  def handle_event("hpc_module_preview", params, socket) do
+    names = params["modules"] || []
+    versions = ((socket.assigns.hpc_software || %{})["modules"] || %{}) |> Map.values() |> List.flatten()
+    cond do
+      socket.assigns.remote_task || !(socket.assigns.connectivity && socket.assigns.connectivity["remote_enabled"]) ->
+        {:noreply, socket}
+      !is_list(names) || length(names) not in 1..8 || Enum.uniq(names) != names || !Enum.all?(names, &(&1 in versions)) ->
+        {:noreply, assign(socket, hpc_module_preview: nil, hpc_error: "Selecciona entre uno y ocho módulos distintos")}
+      true ->
+        {:noreply, socket |> assign(hpc_module_preview: nil, hpc_error: nil)
+          |> start_remote(:hpc_module_preview, :post, "/hpc/module-preview", %{modules: names})}
+    end
+  end
   def handle_event("hpc_preflight", _, socket) do
     if socket.assigns.remote_task do
       {:noreply, socket}
@@ -566,11 +582,17 @@ defmodule TrainingStudioWeb.DashboardLive do
         <div :if={@hpc_software}>
           <h3>Software disponible en el clúster</h3>
           <p>Estado: <%= @hpc_software["status"] %> <%= @hpc_software["reason"] || "" %></p>
+          <form id="module-preview-form" phx-submit="hpc_module_preview">
           <article :for={{family, versions} <- @hpc_software["modules"]}>
             <strong><%= family %></strong>
-            <button :for={version <- versions} phx-click="hpc_module_details" phx-value-module={version}
-              disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}><%= version %></button>
+            <div :for={version <- versions}>
+              <label><input type="checkbox" name="modules[]" value={version} /> <%= version %></label>
+              <button type="button" phx-click="hpc_module_details" phx-value-module={version}
+                disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}>Ver requisitos</button>
+            </div>
           </article>
+          <button type="submit" disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}>Previsualizar orden de carga</button>
+          </form>
           <p>Inventario de solo lectura. No verifica compatibilidad, no carga módulos ni autoriza entrenamientos.</p>
         </div>
         <div :if={@hpc_module_details} id="hpc-module-details">
@@ -582,6 +604,15 @@ defmodule TrainingStudioWeb.DashboardLive do
           <p>Familias: <%= Enum.join(@hpc_module_details["families"], ", ") %></p>
           <p :if={@hpc_module_details["manual_review_required"]}>Declaraciones no resueltas; requiere revisión manual.</p>
           <p>Metadatos observados; no verifican compatibilidad ni autorizan la carga de módulos.</p>
+        </div>
+        <div :if={@hpc_module_preview} id="hpc-module-preview">
+          <h3>Vista previa del entorno</h3>
+          <p>Estado: <%= @hpc_module_preview["status"] %> <%= @hpc_module_preview["reason"] || "" %></p>
+          <ol :if={@hpc_module_preview["order"] != []}>
+            <li :for={name <- @hpc_module_preview["order"]}><%= name %></li>
+          </ol>
+          <p :for={issue <- @hpc_module_preview["issues"]}><%= issue["kind"] %>: <%= issue["module"] %> <%= issue["related"] || "" %></p>
+          <p>No carga módulos, no valida el runtime ni autoriza entrenamientos.</p>
         </div>
         <button phx-click="hpc_preflight" disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"])}>Diagnosticar conexión HPC</button>
         <p :if={@hpc_error} role="alert"><%= @hpc_error %></p>

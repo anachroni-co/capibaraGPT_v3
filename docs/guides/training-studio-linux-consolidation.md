@@ -16,7 +16,7 @@ Status: work in progress. This document is the acceptance checklist for the next
 ### 1. Read-only HPC environment discovery
 - [x] Include MKL and HDF5 in the existing filtered module inventory.
 - [x] Inspect selected modules' literal Lmod Lua prerequisites, dependencies and conflicts through the Infrastructure panel; bounded metadata parsing, validated identifiers, positional SSH arguments and redacted diagnostics. Unsupported formats or declarations require review. No module text is executed locally.
-- [ ] Preview the dependency order, detect cycles/missing dependencies/conflicts and distinguish discovery from runtime validation. Require operator approval for environment creation or modification.
+- [x] Preview load order for one to eight explicitly selected module versions, with missing/ambiguous requirements, cycles, conflicts and unsupported declarations blocked. No automatic version choice or module loading. Environment provisioning remains pending and requires operator approval.
 - [ ] Support pinned Python/JAX/CUDA dependencies, offline wheelhouse or approved container, and a provenance manifest. Validate installed versions, imports, GPU placement and an optimizer step in an authorized compute job. No install or GPU dispatch on discovery.
 - [ ] Expose errors and remote connectivity status through the existing Infrastructure panel without changing a profile implicitly.
 

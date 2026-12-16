@@ -22,6 +22,9 @@ defmodule TrainingStudioWeb.HttpIntegrationTest do
     assert render_async(view, 5000) =~ "python/3.11.5-gcc"
     view |> element("button[phx-value-module='python/3.11.5-gcc']") |> render_click()
     assert render_async(view, 5000) =~ "Prerrequisitos: hdf5, mkl"
+    render_submit(view, "hpc_module_preview", %{"modules" => ["python/3.11.5-gcc", "mkl/2025.2", "hdf5/1.14.1-2"]})
+    assert render_async(view, 5000) =~ "Estado: preview"
+    assert has_element?(view, "#hpc-module-preview li", "python/3.11.5-gcc")
     assert render_click(view, "budget") =~ "Disponible para reservar: 8.00 GPU-h"
     assert view |> form("form[phx-submit=budget_estimate]", allocation: %{nodes: "1", minutes: "30"}) |> render_submit() =~ "Estimación: 2.00 GPU-h"
 

@@ -203,3 +203,62 @@ def test_module_details_invalid_metadata_and_errors_are_redacted():
     assert v.inspect_module("python/3.11.5-gcc")["reason"] == "ssh_timeout"
     transport.run.side_effect = subprocess.CalledProcessError(1, "private")
     assert v.inspect_module("python/3.11.5-gcc")["reason"] == "remote_command_failed"
+
+
+def _module_batch(entries):
+    return "\n".join("__CAPIBARA_MODULE_DETAIL__ " + name + "\n/apps/" + name + ".lua:\n" + body
+                     for name, body in entries)
+
+
+def test_module_preview_orders_explicit_prerequisites():
+    v, transport = setup()
+    names = ["python/3.11.5-gcc", "mkl/2025.2", "hdf5/1.14.1-2"]
+    transport.run.return_value = _module_batch([
+        (names[0], 'prereq("mkl")\nprereq("hdf5")\nconflict("python")'),
+        (names[1], ""), (names[2], 'prereq("mkl")')])
+    result = v.preview_modules(names)
+    assert result["status"] == "preview"
+    assert result["order"] == [names[1], names[2], names[0]]
+    assert result["issues"] == []
+    assert not result["runtime_verified"] and not result["submission_authorized"]
+    args = transport.run.call_args.args[0]
+    assert args[:2] == ["bash", "-lc"]
+    assert 'module show "$name"' in args[2]
+    assert args[3:] == ["studio-module-preview", *names]
+    assert not any(name in args[2] for name in names)
+
+
+def test_module_preview_blocks_missing_ambiguous_conflict_and_cycle():
+    v, transport = setup()
+    names = ["python/3.11.5-gcc", "python/3.12.1", "mkl/2025.2", "cuda/12.6"]
+    transport.run.return_value = _module_batch([
+        (names[0], 'prereq("hdf5")\nconflict("cuda")'),
+        (names[1], 'prereq("mkl")'),
+        (names[2], 'prereq("python")'),
+        (names[3], 'prereq("cuda/12.6")')])
+    result = v.preview_modules(names)
+    assert result["status"] == "blocked" and result["order"] == []
+    assert {issue["kind"] for issue in result["issues"]} == {
+        "missing", "ambiguous", "conflict", "multiple_versions", "cycle"}
+    assert not result["submission_authorized"]
+
+
+def test_module_preview_rejects_bad_selection_and_partial_metadata():
+    v, transport = setup()
+    for names in ([], ["cuda/12.6"] * 2, ["cuda/12.6;id"], ["cuda/" + str(i) for i in range(9)], "cuda/12.6"):
+        try:
+            v.preview_modules(names)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid selection accepted")
+    transport.run.assert_not_called()
+    names = ["hdf5/1.14.1-2", "mkl/2025.2"]
+    transport.run.return_value = _module_batch([(names[0], "")])
+    assert v.preview_modules(names)["status"] == "unavailable"
+    transport.run.return_value = _module_batch([(names[0], ""), (names[1], ""), (names[0], "")])
+    assert v.preview_modules(names)["status"] == "unavailable"
+    transport.run.return_value = _module_batch([(names[0], 'prereq_any("a","b")'), (names[1], "")])
+    result = v.preview_modules(names)
+    assert result["status"] == "blocked" and result["order"] == []
+    assert result["issues"] == [{"kind": "manual_review", "module": names[0]}]

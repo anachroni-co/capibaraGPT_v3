@@ -9,7 +9,7 @@ from training.hpc.experiment_config import ExperimentConfig
 from training.hpc.providers.marenostrum5 import Allocation
 from .authentication import require_token
 from .worker_status import worker_status
-from .hpc_profile_view import valid_module_name
+from .hpc_profile_view import valid_module_name, valid_module_selection
 from .schemas import ExperimentRequest, RecoveryRequest
 from .metrics_service import parse_metrics
 from .experiment_analysis import summarize
@@ -153,6 +153,20 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
                                     lambda: profile_view.inspect_module(name), cache=False)
         except Exception:
             raise HTTPException(503, "Module metadata unavailable") from None
+
+    @app.post("/hpc/module-preview")
+    def hpc_module_preview(request: dict):
+        require_online()
+        if profile_view is None:
+            raise HTTPException(409, "Profile view unavailable")
+        if set(request) != {"modules"} or not valid_module_selection(request["modules"]):
+            raise HTTPException(422, "Select one to eight distinct supported module versions")
+        names = sorted(request["modules"])
+        try:
+            return coordinator.read((provider.name, "module-preview", tuple(names)),
+                                    lambda: profile_view.preview_modules(names), cache=False)
+        except Exception:
+            raise HTTPException(503, "Module preview unavailable") from None
 
     @app.get("/hpc/query-coordinator")
     def query_coordinator():
