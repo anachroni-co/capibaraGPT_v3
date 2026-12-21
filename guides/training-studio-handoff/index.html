@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="zensical-0.1.6">
+      <meta name="generator" content="zensical-0.1.7">
     
     
       
@@ -34,7 +34,7 @@
       
         
       
-      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.66234c7e.min.css">
+      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.eb881c21.min.css">
       
         
           
@@ -1140,6 +1140,272 @@ artifacts, GitHub for code and scientific metadata. Never duplicate data
 or silently retry ambiguous operations. No automatic GPU dispatch.
 macOS and Windows installers, native platform credentials and TPU dispatch
 are future releases. Do not start further development phases until requested.</p>
+<hr />
+<h1 id="cierre-de-estabilizacion-y-traspaso-operativo-2026-12-16">Cierre de estabilización y traspaso operativo — 2026-12-16<a class="headerlink" href="#cierre-de-estabilizacion-y-traspaso-operativo-2026-12-16" title="Permanent link">&para;</a></h1>
+<p>Este registro posterior sustituye <strong>el estado de aceptación</strong>, no la evidencia histórica de la fase 61. La referencia de código validada es <code>main@27c491bf3da22ea8aeeec808cd1b77a82c20e1d5</code> (merge del 16-12-2026 a las 09:00 UTC). El alcance aquí es documentación y planificación; no se inicia desarrollo adicional, despliegue, evaluación remota ni release.</p>
+<h2 id="1-historial-y-decisiones-de-la-fase">1. Historial y decisiones de la fase<a class="headerlink" href="#1-historial-y-decisiones-de-la-fase" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="https://github.com/anachroni-co/capibaraGPT_v3/pull/164">PR #164</a>: integración histórica del control plane y Training Studio; main es la referencia canónica.</li>
+<li><a href="https://github.com/anachroni-co/capibaraGPT_v3/pull/166">PR #166</a>, merge <code>2fd8a2b</code>: consolidación Linux/HPC posterior al taller MN5. Descubrimiento de módulos y dependencias, preparación de runtime y transferencias reguladas, staging de código y controles de escritorio; ver <a href="../training-studio-linux-consolidation/">checklist de consolidación</a>.</li>
+<li><a href="https://github.com/anachroni-co/capibaraGPT_v3/pull/167">PR #167</a>, merge <code>9993686</code>: corrección de referencia del fixture de transferencia de código y compatibilidad de hashing de archivos con Python 3.9+ (commits <code>513fed3</code>, <code>a90a331</code>). Req fijado a 0.6.3 en <code>3647ff1</code>; verificar advisories y lock antes de release.</li>
+<li><a href="https://github.com/anachroni-co/capibaraGPT_v3/pull/168">PR #168</a>, merge <code>27c491b</code>: Evolution Engine integrado. Descriptores y genealogía verificables, expertos, protocolos y perfiles multidimensionales, ranking/CQS, campeones, Pareto, candidatos de composición, historial SQLite, verificación física y atestación SLURM, cola y presupuesto consultivo. Ver <a href="../checkpoint-evolution-engine/">contratos y limitaciones</a>. No implica promoción automática ni ejecución real de composiciones.</li>
+<li>El NO-GO de mutación <code>cpu-uncertain-block</code> queda resuelto: el runner aislado incluye config, distingue fallos de infraestructura y dirige la mutación al test específico. El test encola una segunda tarea válida y exige que ambas funciones de procesamiento permanezcan sin invocar mientras la primera está UNCERTAIN. No se debilitó la protección runtime. El baseline completo CPU se ejecuta por separado. Ver <a href="../training-mutation-stabilization/">diagnóstico de estabilización</a>.</li>
+<li>Se conserva el principio: portátil CPU, una autoridad SQLite, catálogo de artefactos existente, GPFS para datos/pesos pesados, GitHub para código y metadatos científicos sanitizados; no duplicar datos ni despachar/reintentar automáticamente operaciones ambiguas.</li>
+</ul>
+<h2 id="2-evidencias-de-aceptacion-automatizada">2. Evidencias de aceptación automatizada<a class="headerlink" href="#2-evidencias-de-aceptacion-automatizada" title="Permanent link">&para;</a></h2>
+<p>Todos los runs siguientes corresponden al evento push del mismo SHA de main, no a otra rama o commit. Consultados el 16-12-2026.</p>
+<table>
+<thead>
+<tr>
+<th>Workflow</th>
+<th>Run</th>
+<th>Resultado y alcance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>HPC control plane</td>
+<td><a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033136">107</a></td>
+<td>success; 50 + 1 + 219 tests aprobados (270 ejecuciones de tests en tres grupos), smoke colectivo JAX CPU con 2 dispositivos de host, dry-run MN5, sintaxis Slurm, CLI</td>
+</tr>
+<tr>
+<td>Safety mutation tests</td>
+<td><a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033291">50</a></td>
+<td>success; 7/7 baseline CPU queue, 26/26 mutaciones de seguridad detectadas; 0 supervivientes</td>
+</tr>
+<tr>
+<td>Checkpoint Evolution CPU</td>
+<td><a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033168">36</a></td>
+<td>success; 51 tests de contratos/ranking, 60/60 mutaciones dirigidas</td>
+</tr>
+<tr>
+<td>Training Studio Phoenix</td>
+<td><a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033353">93</a></td>
+<td>success; compilación, mix test (log: 4 tests, 0 failures, 1 skipped), política real de upgrade WebSocket e integración LiveView-FastAPI con Slurm simulado</td>
+</tr>
+<tr>
+<td>Python application</td>
+<td><a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033052">413</a></td>
+<td>success; imports, lint, pytest y gates de cobertura/superficie; Docker MVP API smoke</td>
+</tr>
+<tr>
+<td>Training Studio Linux package</td>
+<td><a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033648">23</a></td>
+<td>success; build .deb, SHA256SUMS, instalación en runner y AppDir relocalizado; AppImage real omitido</td>
+</tr>
+<tr>
+<td>Deploy docs to GitHub Pages</td>
+<td><a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033063">55</a></td>
+<td>success; despliegue documental</td>
+</tr>
+</tbody>
+</table>
+<p><strong>7/7 workflows correctos; cero workflows fallidos o pendientes.</strong> Los dos conjuntos de mutaciones son suites dirigidas distintas, no una medición exhaustiva de cobertura ni una certificación de ausencia de defectos. No sumar los tests de suites potencialmente solapadas como si fueran únicos.</p>
+<p>Log de <a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033291/job/153289029070">seguridad</a>: resultado exacto <code>{"killed":26,"total":26}</code> (extracto de campos). Incluye <code>cpu-uncertain-block killed</code>, <code>discovery-user-binding killed</code>, presupuesto, reconciliación, integridad, propiedad de artefactos y guardas offline. <a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033168/job/153289028904">Evolution</a>: 51 tests, 60/60 killed. <a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033136/job/153289029038">HPC</a> y <a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033353/job/153289029079">Phoenix</a>: evidencia CPU/simulada, no GPU real ni ventana Tauri de usuario.</p>
+<h3 id="artefacto-candidato-exacto">Artefacto candidato exacto<a class="headerlink" href="#artefacto-candidato-exacto" title="Permanent link">&para;</a></h3>
+<ul>
+<li><a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033648">Run Linux</a>; <a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033648/job/153289029803">job deb</a>.</li>
+<li>Artefacto <a href="https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/49759033648/artifacts/16980950602">training-studio-linux-amd64-candidate</a>, ID 16980950602; ZIP 47,093,460 bytes; digest del ZIP SHA-256 <code>0122a3a8e38acf2badf16e4839ef6fb4e305f59864be2498dd4b96469e037fac</code>. <strong>No es el hash del .deb</strong>; validar el .deb con el SHA256SUMS incluido.</li>
+<li>Paquete <code>capibara-training-studio_0.1.0_amd64.deb</code>; disponible según metadatos consultados, caduca 2026-12-23 09:04:48 UTC (10:04:48 CET). Descargar/preservar de forma autorizada antes de caducidad; si caduca, reconstruir desde el mismo SHA y registrar nuevos hashes y evidencia.</li>
+<li>Candidato de desarrollo no firmado; 0.1.0 no es una release certificada. Sin tag nuevo. AppImage requiere herramienta verificada y ensayos separados.</li>
+</ul>
+<h2 id="3-dictamen-de-cierre">3. Dictamen de cierre<a class="headerlink" href="#3-dictamen-de-cierre" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Gate</th>
+<th>Decisión</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CI y regresión de seguridad</td>
+<td>GO (7/7; safety 26/26; Evolution 60/60)</td>
+</tr>
+<tr>
+<td>Candidato Linux automatizado</td>
+<td>GO para probar, no para publicar</td>
+</tr>
+<tr>
+<td>Instalación/upgrade real Ubuntu 24.04 WSL2, Tauri y Secret Service</td>
+<td>PENDIENTE</td>
+</tr>
+<tr>
+<td>Transferencias reales y runtime MN5</td>
+<td>PENDIENTE / bloqueado hasta comprobar acceso y cuota</td>
+</tr>
+<tr>
+<td>Entrenamiento CapibaraGPT, Orbax restore y evaluación real</td>
+<td>PENDIENTE</td>
+</tr>
+<tr>
+<td>TPU real, composición de pesos y promoción científica</td>
+<td>FUERA de la próxima validación mínima; dispatch TPU sigue deshabilitado</td>
+</tr>
+<tr>
+<td>Producción/release</td>
+<td>NO-GO hasta acreditar gates operativos aplicables</td>
+</tr>
+</tbody>
+</table>
+<p>La fase de estabilización del CI está cerrada para el SHA indicado. GO para comenzar validación operacional, no para dar por probado el producto en producción. Los resultados del taller (job GPU y smoke JAX aislado, SSH manual, transferencia manual de código) son antecedentes, no pruebas de la versión actual. La reserva del taller expiró; no reutilizar ni publicar identificadores privados, credenciales o rutas de usuario.</p>
+<h2 id="4-proxima-fase-validacion-operativa-integral-sin-construir-funcionalidades">4. Próxima fase: validación operativa integral (sin construir funcionalidades)<a class="headerlink" href="#4-proxima-fase-validacion-operativa-integral-sin-construir-funcionalidades" title="Permanent link">&para;</a></h2>
+<p>Ejecutar en orden; cada punto debe quedar PASS, FAIL, BLOCKED o NOT APPLICABLE con evidencia y responsable. No iniciar los siguientes pasos que dependan de un gate fallido. Los responsables abajo son roles propuestos, no asignaciones aceptadas.</p>
+<table>
+<thead>
+<tr>
+<th>ID / prioridad</th>
+<th>Actividad y responsable propuesto</th>
+<th>Criterio de aceptación y evidencia</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>V01 / P0</td>
+<td>Operador local: congelar candidato</td>
+<td>Descargar artefacto exacto, revisar SHA del ZIP y SHA256SUMS, confirmar amd64, versión, commit y dependencias; conservar recibo hash y copia autorizada del paquete.</td>
+</tr>
+<tr>
+<td>V02 / P0</td>
+<td>Operador local: instalación/upgrade WSL2</td>
+<td>Copia de seguridad consistente del perfil y SQLite con servicios detenidos; instalar .deb en Ubuntu 24.04 amd64; comprobar arranque/parada, puertos loopback 4001/8890, persistencia de configuración/DB, Secret Service sin credenciales en logs y rollback con paquete previo y backup. No sobrescribir datos.</td>
+</tr>
+<tr>
+<td>V03 / P0</td>
+<td>Operador local: UI nativa</td>
+<td>Tauri y Chrome fallback: login, navegación, clics, LiveView/WebSocket, selección nativa de archivos, estado de controlador y error visible; comprobar ambos hosts loopback y rechazo de orígenes no autorizados. Capturas sanitizadas y resultado por control.</td>
+</tr>
+<tr>
+<td>V04 / P0</td>
+<td>Operador local: CPU local y recuperación</td>
+<td>Con corpus sintético pequeño, validar ingesta, normalización, deduplicación, SentencePiece, shards, hashes, cola y reinicio; repetir misma petición no crea artefacto duplicado; tarea UNCERTAIN bloquea la siguiente hasta reconciliación legítima. Probar desconexión local sin dispatch, sin eliminar datos.</td>
+</tr>
+<tr>
+<td>V05 / P0</td>
+<td>Operador HPC: preflight solo lectura</td>
+<td>Confirmar acceso actual autorizado a MN5, host SSH, cuenta/partición/QoS y asignación reales, límites, GPFS y cuota de transferencia, identidad del alias dedicado, módulos MKL/HDF5/Python y stack JAX/Flax/Optax/Orbax. Nada de instalación en login; diagnóstico no envía jobs. Si no hay asignación, BLOCKED.</td>
+</tr>
+<tr>
+<td>V06 / P1</td>
+<td>Operador HPC: staging controlado</td>
+<td>Revisar wheelhouse/lock y procedencia/ABI; aprobar cuota y destino separados de source/runtime/dataset; transferir muestra sintética y código exacto con inventario y SHA verificados; registrar receipts; simular pérdida de confirmación de forma segura: comprobar destino antes de reintentar, sin sobrescribir ni borrar automáticamente.</td>
+</tr>
+<tr>
+<td>V07 / P1</td>
+<td>Operador HPC: lifecycle y smoke</td>
+<td>Aprobación explícita de compute y presupuesto, límite GPU-minutos registrado; job mínimo de una GPU con datos sintéticos, submit/monitor/logs/accounting, pérdida de conexión y cancelación controlada en prueba separada autorizada. Identidad de job/attempt, estados y exit code coherentes y sin duplicados. No lanzar pruebas si presupuesto/acceso no están confirmados.</td>
+</tr>
+<tr>
+<td>V08 / P1</td>
+<td>Operador HPC: CapibaraGPT y checkpoint</td>
+<td>Runtime real en nodo compute, pequeño entrenamiento con loss finita, guardar checkpoint nativo y restaurar paso/estado/optimizador vía Orbax existente, comparar continuación controlada y registrar hashes/config/tokenizer/dataset/source. No confundir smoke JAX con entrenamiento Capibara.</td>
+</tr>
+<tr>
+<td>V09 / P1</td>
+<td>Responsable científico: Evolution Engine</td>
+<td>Registrar evidencia real con catálogo y descriptores, ancestros y protocolo versionado/holdout; verificar artefacto físicamente, asociar job y atestación sacct independiente, aprobar digest del informe de forma independiente, obtener ranking/presencia de bloqueos, campeón por categoría y Pareto en cohorte comparable. Repetir con artefacto incompatible o evidencia ausente para comprobar rechazo. Con un solo checkpoint no se demuestra una selección competitiva. Sin composición ni promoción automática.</td>
+</tr>
+<tr>
+<td>V10 / P1</td>
+<td>Operador + responsable científico: aceptación y rollback</td>
+<td>Consolidar evidencias; aprobar únicamente alcance validado. Revisar dependencias/avisories, firma/procedencia, rollback, privacidad, registro privado y capacidad de soporte. Decidir release en revisión separada; no cambiar código durante esta fase de planificación.</td>
+</tr>
+</tbody>
+</table>
+<p>Backlog diferido y no comprometido: pruebas multihost GPU y restauración colectiva, promoción y rollback de campeones, composiciones SLERP/TIES/DARE/LoRA/MoE/destilación con evidencia científica, registro privado/publicación real, evaluación TPU/adapter dispatch habilitado solo tras controles, AppImage real, Windows/macOS. Una necesidad de código encontrada durante validación se documenta como incidencia con severidad y reproducción para una futura autorización, no se implementa en esta intervención.</p>
+<h3 id="condiciones-de-parada">Condiciones de parada<a class="headerlink" href="#condiciones-de-parada" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Hash/commit distinto, pérdida de datos, fuga de secretos, acceso/host no verificado, presupuesto desconocido, autorización ausente, cuota insuficiente o resultado ambiguo: parar y conservar evidencia sanitizada.</li>
+<li>No usar reserva de taller caducada, no despachar desde CI, no reintentar automáticamente ni resolver UNCERTAIN por suposición.</li>
+<li>FAIL de P0 impide probar dependencias posteriores; BLOCKED no equivale a éxito. No forzar GO para producción por CI verde.</li>
+<li>Si main cambia, volver a fijar candidato, CI y artefacto del mismo SHA; no mezclar resultados de revisiones distintas.</li>
+</ul>
+<h3 id="registro-de-ejecucion-rellenar-cuando-haya-evidencia">Registro de ejecución (rellenar cuando haya evidencia)<a class="headerlink" href="#registro-de-ejecucion-rellenar-cuando-haya-evidencia" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Gate</th>
+<th>Estado inicial</th>
+<th>Evidencia/ubicación privada</th>
+<th>Responsable/fecha</th>
+<th>Incidencia/decisión</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>V01</td>
+<td>PENDIENTE</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>V02</td>
+<td>PENDIENTE</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>V03</td>
+<td>PENDIENTE</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>V04</td>
+<td>PENDIENTE</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>V05</td>
+<td>PENDIENTE</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>V06</td>
+<td>PENDIENTE</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>V07</td>
+<td>PENDIENTE</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>V08</td>
+<td>PENDIENTE</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>V09</td>
+<td>PENDIENTE</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>V10</td>
+<td>PENDIENTE</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>Cada ejecución debe registrar UTC, SHA de código, hash de paquete/artefactos, versión de sistema y runtime, configuración sanitizada, identificador de prueba, resultado esperado/obtenido y enlace a evidencia. Los recibos de Slurm, perfiles y datos reales permanecen en almacenamiento privado autorizado; no incorporar secretos, pesos ni datos sensibles al repositorio.</p>
+<p><strong>Próxima intervención concreta:</strong> V01 + V02, usando el paquete del run 49759033648 antes de que caduque. Después, V03 y V04. Mantener congelado el desarrollo hasta revisar los hallazgos de aceptación.</p>
 
 
 
@@ -1212,7 +1478,7 @@ are future releases. Do not start further development phases until requested.</p
       <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["content.code.annotate","content.code.copy","content.tabs.link","navigation.footer","navigation.indexes","navigation.sections","navigation.tabs","navigation.top","search.highlight"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
-      <script src="../../assets/javascripts/bundle.6e080b7b.min.js"></script>
+      <script src="../../assets/javascripts/bundle.40ef154a.min.js"></script>
       
       
     
