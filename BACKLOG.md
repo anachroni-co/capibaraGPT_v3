@@ -1,6 +1,6 @@
 # Backlog - Pending Technical Work
 
-Last updated: `2026-12-07`
+Last updated: `2026-12-21` (verified against `main` at `7cd92a6`)
 
 This is the single source of truth for pending technical work in CapibaraGPT v3.
 The previous auto-generated files (`TODOs.md`, `TODOs_PRIORITIZED.md` and 20 per-folder `TODOs.md`) were removed because they were low-signal regex scrapes of code comments: the vast majority of their ~796 "pending" items were false positives (e.g. comments containing the word "Simulate", lines inside example code in READMEs, or meta-references to the TODO files themselves).
@@ -143,46 +143,34 @@ The 2026-07 pruning (46 files/directories deleted across `core/`, `capibara/` an
 
 ---
 
-## ISSUE-009 — `training/hpc`: `scripts/train_eurohpc.py` does not start
-
-**Labels:** `training`, `hpc`, `marenostrum5`, `high-priority`
-
-**Scope**
-
-- `training/hpc/__init__.py`, `training/hpc/eurohpc_config.py`, `training/hpc/distributed_init.py`
-- `scripts/train_eurohpc.py`, `tests/unit/test_hpc_module.py`
-
-**Problem**
-
-`python scripts/train_eurohpc.py --system marenostrum5 --dry-run` fails with `ImportError: cannot import name 'EuroHPCTrainer' from 'training.hpc'`. There are two different `DistributedBackend` enums (`distributed_init.py`: NCCL…, `eurohpc_config.py`: DEEPSPEED/FSDP/DDP); the package exports the wrong one, which is also why `test_hpc_module.py::TestIntegration::test_full_config_pipeline` fails on `main`. Plan and context: `docs/guides/marenostrum5-training.md`.
-
-**Exit criteria**
-
-- [ ] One unambiguous backend enum (or two with distinct names); `training/hpc/__init__.py` exports what `scripts/train_eurohpc.py` imports.
-- [ ] `--dry-run` and `--generate-slurm` work for `--system marenostrum5`.
-- [ ] `tests/unit/test_hpc_module.py` passes.
-
----
-
 ## ISSUE-010 — `training`: JAX multi-node GPU training loop for MareNostrum 5
 
 **Labels:** `training`, `hpc`, `marenostrum5`, `jax`, `high-priority`
 
 **Scope**
 
-- `scripts/train_eurohpc.py` (or a new JAX entry point), `training/hpc/`
-- Reuse: `models/lmtp_flax.py`, `training/lmtp_flax_trainer.py`, `scripts/launch_axion_training.py`, `training/data_loader.py`
+- `scripts/train_jax_hpc.py` (native JAX entry point), `training/hpc/jax_distributed.py`, `training/hpc/jax_trainer.py`, `training/hpc/jax_checkpoint.py`
+- Tests: `tests/unit/test_hpc_jax_training.py`; CI: `.github/workflows/hpc.yml`; guides: `docs/guides/hpc-jax-runtime.md`, `docs/guides/hpc-jax-experiments.md`
 
 **Problem**
 
-`scripts/train_eurohpc.py` has no training loop (`TODO: Initialize model, optimizer, dataloader`). The existing HPC layer is PyTorch-only (DeepSpeed/FSDP) but the model is JAX/Flax. Decision (2026-12-07): train in JAX on the H100 nodes; do not port the model to PyTorch.
+The model is JAX/Flax and the legacy HPC layer (`scripts/train_eurohpc.py`, DeepSpeed/FSDP) is PyTorch-only. Decision (2026-12-07): train in JAX on the H100 nodes; do not port the model to PyTorch. A native JAX entry point now exists, but it is data-parallel only and has not run on GPUs.
+
+**Progress** (2026-12, PR #159, #164)
+
+- `scripts/train_jax_hpc.py` initialises `jax.distributed` from SLURM, builds a global data-parallel `Mesh`, shards `.npy` token shards per process, supports bf16 and gradient accumulation, logs from process 0 and records runtime provenance.
+- Orbax full-state checkpoints with `CAPIBARA_RESUME=1` restricted to matching dataset/config/topology.
+- `scripts/hpc_jax_smoke.py`: collective smoke test, run in CI on CPU with 2 simulated host devices.
 
 **Exit criteria**
 
-- [ ] `jax.distributed.initialize()` under SLURM; global `Mesh` over all GPUs with data parallelism and parameter/optimizer-state sharding (`NamedSharding`).
-- [ ] Data loader shards `.npy` shards per process; bf16; gradient accumulation; LR schedule.
-- [ ] Orbax checkpoints (sharded) with automatic resume from the latest checkpoint; logging only from process 0.
-- [ ] Runs end-to-end on CPU with several simulated devices (`XLA_FLAGS=--xla_force_host_platform_device_count=N`) in a test.
+- [x] `jax.distributed.initialize()` under SLURM; global `Mesh` over all GPUs with data parallelism.
+- [ ] Parameter/optimizer-state sharding (`NamedSharding`); today parameters and optimizer state are replicated, so large presets may not fit in device memory.
+- [x] Data loader shards `.npy` shards per process; bf16; gradient accumulation.
+- [ ] Auxiliary L-MTP heads trained (the entry point uses next-token loss only); LR schedule confirmed.
+- [x] Orbax checkpoints with resume from the latest committed checkpoint; logging only from process 0.
+- [ ] Exact numerical continuation after resume, interrupted-checkpoint recovery and multi-host Orbax restore validated.
+- [x] Runs on CPU with several simulated devices in a test/CI job.
 
 ---
 
@@ -192,16 +180,23 @@ The 2026-07 pruning (46 files/directories deleted across `core/`, `capibara/` an
 
 **Scope**
 
-- `scripts/slurm/` (new `train_*_marenostrum5.sh`), `training/hpc/eurohpc_config.py` (`EuroHPCSystem.MARENOSTRUM5`)
+- `scripts/slurm/train_marenostrum5.sh`, `training/hpc/eurohpc_config.py` (`EuroHPCSystem.MARENOSTRUM5`), `training/hpc/providers/marenostrum5.py`
+- Guides: `docs/guides/training-bsc-workshop.md`, `docs/guides/training-marenostrum-discovery.md`
 
 **Problem**
 
-There is no MareNostrum 5 SLURM script (only Leonardo, LUMI and JUWELS, which launch the empty script). The MN5 `SystemSpecs` say 80 GB per GPU (MN5 accelerated nodes are believed to have 64 GB H100) and list module names that have not been checked on the system.
+The MN5 job template now exists, but the system description in code is still unverified: `SystemSpecs` keep 80 GB per GPU (MN5 accelerated nodes are believed to have 64 GB H100) and module names (`cuda/12.2`, `cudnn/9.0`, `nccl/2.19`, `python/3.11`) that have not been checked on the system. The BSC workshop (2026-12-15) gave login/transfer endpoints but the GPU QoS in the invitation differs from the slides.
+
+**Progress** (2026-12)
+
+- `scripts/slurm/train_marenostrum5.sh`: one task per node with `srun`, absolute `CAPIBARA_REPO/CONFIG/PYTHON`, offline flags, optional resume; account/partition/QoS/walltime are supplied explicitly at `sbatch` time.
+- Optional Slurm reservations and a dedicated transfer SSH alias (PR #166); read-only discovery of SLURM associations and remote software modules from the Training Studio.
 
 **Exit criteria**
 
-- [ ] Specs (GPU memory, CPUs per node, modules or container, NCCL/IB settings) verified against the BSC MareNostrum 5 user guide and corrected.
-- [ ] SLURM script with account/partition/QoS placeholders, `srun` launch for the JAX loop, output/checkpoint paths on GPFS.
+- [ ] Specs (GPU memory, CPUs per node, modules or container, NCCL/IB settings) verified against the BSC MareNostrum 5 user guide and corrected in `eurohpc_config.py`.
+- [x] SLURM script with account/partition/QoS supplied at submission, `srun` launch for the JAX loop.
+- [ ] Actual account, partition, QoS and GPFS paths confirmed with BSC for the current allocation.
 - [ ] Hostname auto-detection confirmed on an MN5 login node.
 
 ---
@@ -212,18 +207,19 @@ There is no MareNostrum 5 SLURM script (only Leonardo, LUMI and JUWELS, which la
 
 **Scope**
 
-- New container definition (Apptainer `.def`) and staging script under `scripts/slurm/` or `scripts/hpc/`
-- `training/data_loader.py`, tokenizer/model loading paths, W&B/HF settings in the job script
+- `services/training/runtime_wheelhouse.py`, `services/training/runtime_transfer.py` (runtime and code staging), `scripts/slurm/train_marenostrum5.sh`
+- Container definition (Apptainer/Singularity), if adopted
 
 **Problem**
 
-MareNostrum 5 compute nodes have no internet access. There is no container image (only a Dockerfile), no pre-staging of data/tokenizer/weights, and nothing forces Hugging Face or W&B to work offline.
+MareNostrum 5 compute nodes have no internet access and no Docker. Code, a compatible offline JAX environment and data must be pre-staged. The control plane can now prepare a wheelhouse and transfer runtime/code with verified inventories, but no environment has been staged or run on MN5, and there is still no container image (BSC recommends Singularity `--nv`; the current runner expects an executable Python path).
 
 **Exit criteria**
 
-- [ ] Apptainer image with pinned JAX/CUDA versions, built outside MN5 and documented.
-- [ ] Script to stage data shards, tokenizer and initial weights onto GPFS from a transfer node.
-- [ ] Job runs with `HF_HUB_OFFLINE=1`, `HF_DATASETS_OFFLINE=1`, `WANDB_MODE=offline`; no runtime downloads.
+- [ ] Offline JAX/CUDA environment (wheelhouse or Apptainer image) with pinned versions, built outside MN5, provenance and ABI reviewed, documented.
+- [ ] Data shards, tokenizer, code and initial weights staged onto GPFS from a transfer node with SHA-verified inventories (validation gate V06 in `docs/guides/training-studio-handoff.md`).
+- [x] Job script exports `HF_HUB_OFFLINE=1`, `HF_DATASETS_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `WANDB_MODE=offline`.
+- [ ] Confirmed on a compute node that no code path downloads at runtime.
 
 ---
 
@@ -233,11 +229,11 @@ MareNostrum 5 compute nodes have no internet access. There is no container image
 
 **Scope**
 
-- Job scripts from ISSUE-011; results recorded in `docs/guides/marenostrum5-training.md`
+- Job scripts from ISSUE-011; results recorded in `docs/guides/marenostrum5-training.md` and in the validation log of `docs/guides/training-studio-handoff.md` (gates V05, V07, V08)
 
 **Problem**
 
-Nothing has been run on MareNostrum 5. Scaling efficiency, throughput and checkpoint/resume behaviour are unknown, so the size of the allocation to request cannot be justified.
+The current version has not run on MareNostrum 5. During the BSC workshop (2026-12-15) a manual GPU job, an isolated JAX smoke test and a manual code transfer were done, but they are background evidence, not tests of the current code, and the workshop reservation has expired. Scaling efficiency, throughput and checkpoint/resume behaviour are unknown, so the size of the allocation to request cannot be justified. No automatic GPU dispatch is allowed: every job needs explicit operator authorization and a confirmed budget.
 
 **Exit criteria**
 
@@ -248,7 +244,90 @@ Nothing has been run on MareNostrum 5. Scaling efficiency, throughput and checkp
 
 ---
 
-## Recent milestones (2026-04 → 2026-07)
+## ISSUE-014 — `training-studio`: operational validation of the Linux candidate
+
+**Labels:** `training-studio`, `release`, `validation`, `high-priority`
+
+**Scope**
+
+- `apps/training_studio/` (Phoenix LiveView), `apps/training_studio_desktop/` (Tauri), `services/training/` (FastAPI control plane)
+- Plan and log: `docs/guides/training-studio-handoff.md` (gates V01–V10)
+
+**Problem**
+
+CI on `main@27c491b` is green (7/7 workflows; safety mutations 26/26; Evolution mutations 60/60), but that is CPU/simulated evidence only. The `.deb` candidate (`capibara-training-studio_0.1.0_amd64.deb`, CI run 49759033648) has not been installed and tested by an operator, and its CI artifact expires on **2026-12-23 09:04 UTC**. Development is frozen until the acceptance findings are reviewed.
+
+**Exit criteria**
+
+- [ ] V01: candidate downloaded and frozen before expiry (or rebuilt from the same SHA with new hashes recorded).
+- [ ] V02–V04: install/upgrade on Ubuntu 24.04 amd64 (WSL2), native UI (Tauri + browser fallback, LiveView, Secret Service), local CPU pipeline and UNCERTAIN recovery — each PASS/FAIL/BLOCKED with evidence.
+- [ ] V05–V08: MN5 read-only preflight, controlled staging, authorized one-GPU smoke, small CapibaraGPT run with Orbax restore (overlaps ISSUE-011…013).
+- [ ] V09–V10: Evolution Engine on real evidence; acceptance and rollback review. Release 0.1.0 decided in a separate review.
+
+---
+
+## ISSUE-015 — `training-studio`: Linux packaging blockers before a release
+
+**Labels:** `training-studio`, `packaging`, `release`, `medium-priority`
+
+**Scope**
+
+- `.github/workflows/training-studio-linux-package.yml`, `apps/training_studio_desktop/src-tauri/`, `scripts/desktop/`
+- Guides: `docs/guides/training-linux-package.md`, `docs/guides/training-linux-appimage.md`, `docs/guides/training-desktop-release-roadmap.md`
+
+**Problem**
+
+The `.deb` builds and installs in CI, but the package is unsigned, Cargo dependency resolution is not locked for reproducible packaging, the AppImage build is skipped (no verified `appimagetool` URL/digest), and the Elixir `Req` dependency pinned to 0.6.3 needs an advisory/lock review. macOS/Windows installers and native credential stores are out of scope for 0.1.0.
+
+**Exit criteria**
+
+- [ ] Locked Cargo dependencies and reviewed Python/Elixir locks and advisories.
+- [ ] Signing and provenance for the `.deb`; documented rollback path.
+- [ ] AppImage built with a verified `appimagetool` and tested on a target host, or explicitly dropped from 0.1.0.
+
+---
+
+## ISSUE-016 — `services/training`: provision the private training registry
+
+**Labels:** `training-studio`, `registry`, `infra`, `medium-priority`
+
+**Scope**
+
+- `services/training/github_registry.py`, publication service and outbox
+- Guides: `docs/guides/training-github-registry.md`, `docs/guides/training-registry-publication.md`
+
+**Problem**
+
+Sanitized experiment snapshots are designed to be published to a private `anachroni-co/capibara-training-registry` repository, but the last lookup returned 404: the repository does not exist yet, so no real publication has been verified.
+
+**Exit criteria**
+
+- [ ] Private registry repository created with least-privilege credentials (no model tensors, no private metadata in the public source repository).
+- [ ] One real publication through the outbox verified end to end.
+
+---
+
+## ISSUE-017 — `scripts`: fix `soup_checkpoints.py` before scientific use
+
+**Labels:** `training`, `checkpoints`, `evolution`, `medium-priority`
+
+**Scope**
+
+- `scripts/soup_checkpoints.py`; consumer: Checkpoint Evolution Engine (`docs/guides/checkpoint-evolution-engine.md`)
+
+**Problem**
+
+The Evolution Engine audit found that the greedy soup passes `apply_fn=None` to its validation step, the SLERP variant lacks numerical tests (antiparallel and zero vectors), and the input format is pickle, which is safe only for trusted local files. Composition candidates cannot be evaluated scientifically until this is fixed.
+
+**Exit criteria**
+
+- [ ] Greedy soup validates with a real `apply_fn`; regression test added.
+- [ ] SLERP covered by numerical tests including antiparallel and zero vectors.
+- [ ] Non-pickle input path (e.g. Orbax/safetensors) or an explicit trusted-input guard.
+
+---
+
+## Recent milestones (2026-04 → 2026-12)
 
 Context for anyone picking up the backlog. These are delivered features, not pending work.
 
@@ -257,10 +336,14 @@ Context for anyone picking up the backlog. These are delivered features, not pen
 - **2026-05-04/06 — CPU-only path**: `scripts/train_real_cpu.py`, `scripts/pipeline_cpu_test*.py`, L-MTP training on CPU and in Flax (`models/lmtp_flax.py`, `training/lmtp_flax_trainer.py`), CPU production pipeline (`inference/cpu_kv_cache.py`, `inference/int8_inference.py`, `serving/cpu_server.py`), GGUF export; mass replacement of stubs and silent `except: pass` handlers.
 - **2026-05-08/10 — Legal corpus & Axion training**: legal corpus downloader (1.684B tokens, 166 shards), Axion ARM64 training (bf16, `--resume`, `--grad-checkpoint`, pmap, XLA cache, SVE2), model soup, distillation and LoRA fine-tuning, RAG + tools + MCP legal data layer, `RUNBOOK.md`, V2 design / V3 vision docs and papers.
 - **2026-05-12/16 — Inference & specialties**: 3-level speculative decoding and 2-model cascade (`scripts/cascade_inference.py`, JIT bucketing), OpenAI-compatible server (`scripts/serve.py`), `scripts/sft_finetune.py`, RLM scaffold, gestoria / documentos LoRA data generators.
+- **2026-12-07/11 — Canonical core and research program**: causal attention, masked recurrence and FP32 normalization fixes; reference/streaming/chunked selective scans with parity tests; README with native hybrid backbone; scientific research program in `docs/research/` and December state-of-the-art candidates (`08_state_of_art_backlog.md`, none accepted yet); CI actions pinned to full SHAs.
+- **2026-12-08/16 — Training Studio and HPC control plane** (PR #159, #164, #166, #167): FastAPI training API (`services/training/`), Phoenix LiveView studio (`apps/training_studio/`) and Tauri desktop shell with Linux `.deb` packaging (`apps/training_studio_desktop/`); SQLite journals, budgets, explicit submission and UNCERTAIN reconciliation; MareNostrum 5 provider, read-only SLURM/module discovery, runtime/code staging, native JAX entry point and collective smoke test; Google TPU preflight (dispatch disabled). Plan and acceptance gates: `docs/guides/training-studio-handoff.md`.
+- **2026-12-16 — Checkpoint Evolution Engine** (PR #168): content-addressed checkpoint descriptors and genealogy, evaluation protocols, ranking, champions and Pareto fronts, physical verification and SLURM attestation; no automatic promotion or composition (`docs/guides/checkpoint-evolution-engine.md`).
 - **2026-07-01/17 — Codebase pruning**: CI fixes (CoT CPU/Flax split, routers as plain Python, TPU fixture), removal of dead `core/` modules, `capibara/routers`, `capibara/optimizations` and the VQ "intelligence" suite; `capibara.utils` / `capibara.prompts` shims; `spike_ssm` consolidated; experimental training code moved to `training/research/` (canonical path documented in `training/README.md`); `data_lineage`, `cython_kernels`, `unified_trainer` and orphan routers/bridges deleted; fix for the depthwise conv kernel in `FlaxMambaBlock`.
 
 ## Resolved
 
+- **ISSUE-009 — `training/hpc`: `scripts/train_eurohpc.py` does not start** (verified 2026-12-21 on `7cd92a6`) — `python scripts/train_eurohpc.py --system marenostrum5 --dry-run` and `--generate-slurm` run, and `tests/unit/test_hpc_module.py` passes (29/29). Note that this script still describes the legacy PyTorch/DeepSpeed path; the MareNostrum 5 plan uses the native JAX entry point (ISSUE-010).
 - **Sanitize per-folder TODO documentation** — removed all 20 per-folder `TODOs.md`, the two global aggregators (`TODOs.md`, `TODOs_PRIORITIZED.md`) and the generator script `scripts/clean_todos.py`. Pending work now lives only in this file.
 - **Restore `capibara/` directory** — the `capibara/` tree (~14,600 LOC in 43 Python files covering VQ, SSM, `mvp_api`) was restored after being removed by mistake in commit `e164e01`.
 - **ISSUE-002 — `training`: meta consensus still uses `mock_response`** (2026-04-23/29, PR #128, `4c2bac7`, `d01fc4f`) — `mock_response` / `mock_metrics` replaced by real downstream calls or explicit failure markers; hardcoded model paths moved to `MetaConsensusConfig`; bias and safety scores computed by heuristics instead of constants. Test: `tests/integration/test_meta_consensus_no_mocks.py`. The code now lives in `training/research/consensus/` (research, not canonical path).
