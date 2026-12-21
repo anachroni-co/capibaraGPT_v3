@@ -82,6 +82,88 @@ nav:
       - Configuration: guides/configuration.md
       - Adding Layers: guides/adding-layers.md
       - Training on MareNostrum 5: guides/marenostrum5-training.md
+      - Training Studio:
+          - "Codespaces client-only development": guides/training-codespaces.md
+          - "Desktop release roadmap": guides/training-desktop-release-roadmap.md
+          - "Graphical dataset recovery": guides/training-graphical-recovery.md
+          - "ADR: CPU-only desktop and remote accelerator execution": guides/training-hybrid-architecture.md
+          - "Linux AppImage candidate": guides/training-linux-appimage.md
+          - "Linux packaging candidate": guides/training-linux-package.md
+          - "Offline operation": guides/training-offline-mode.md
+          - "Nonblocking HPC monitor": guides/training-studio-async.md
+          - "Training Studio development handoff": guides/training-studio-handoff.md
+          - "Training Studio — post-workshop Linux consolidation": guides/training-studio-linux-consolidation.md
+          - "HPC Studio scientific workflow": guides/training-studio-scientific-workflow.md
+          - "Training Studio stabilization — initial audit": guides/training-studio-stabilization.md
+          - "Desktop WebSocket origin regression": guides/training-studio-websocket.md
+      - Training API and control plane:
+          - "Training API — private MVP": guides/training-api.md
+          - "Advanced experiment inspection": guides/training-experiment-inspection.md
+          - "LiveView / FastAPI HTTP integration": guides/training-http-integration.md
+          - "Training Studio monitoring": guides/training-monitoring.md
+          - "Mutation stabilization on main (phase 63)": guides/training-mutation-stabilization.md
+          - "Safety mutation tests": guides/training-mutation-tests.md
+          - "Research Dashboard": guides/training-research-dashboard.md
+      - Datasets and CPU pipeline:
+          - "CPU preparation operator interface": guides/training-cpu-operator.md
+          - "CPU receipt reconciliation": guides/training-cpu-reconciliation.md
+          - "CPU shard preparation": guides/training-cpu-shards.md
+          - "Local shard cleanup": guides/training-dataset-cleanup.md
+          - "Dataset lifecycle": guides/training-dataset-lifecycle.md
+          - "Dataset lifecycle operator view and runtime evidence 1.1": guides/training-dataset-operator-view.md
+          - "Durable dataset operation queue": guides/training-dataset-queue.md
+          - "Dataset transfer staging": guides/training-dataset-transfer.md
+          - "Local worker recovery": guides/training-dataset-worker-recovery.md
+          - "Local CPU pipeline: first stage": guides/training-local-cpu-pipeline.md
+          - "Managed dataset selection": guides/training-managed-datasets.md
+      - Registry and publication:
+          - "Atomic local submission journal": guides/training-atomic-journal.md
+          - "Private scientific registry publication": guides/training-github-registry.md
+          - "Local database and artifact ownership": guides/training-local-database.md
+          - "Offline migration and scientific outbox": guides/training-migration-outbox.md
+          - "Scientific registry publication (Linux)": guides/training-registry-publication.md
+          - "Capibara Training Registry v1": guides/training-registry-v1.md
+          - "Scientific Manifest v2": guides/training-registry-v2.md
+      - HPC and MareNostrum 5:
+          - "Attempt lineage foundation": guides/hpc-attempt-lineage.md
+          - "CI validation": guides/hpc-ci-validation.md
+          - "Native JAX HPC experiment entry point": guides/hpc-jax-experiments.md
+          - "JAX HPC runtime — first validation gate": guides/hpc-jax-runtime.md
+          - "Pinned recovery preparation": guides/hpc-pinned-recovery.md
+          - "Recovery API": guides/hpc-recovery-api.md
+          - "Internal SLURM recovery dispatch": guides/hpc-recovery-dispatch.md
+          - "Recovery UI": guides/hpc-recovery-ui.md
+          - "Release gates": guides/hpc-release-gates.md
+          - "MareNostrum remote provider": guides/hpc-remote-provider.md
+          - "Experimental Pallas GPU validation": guides/pallas-gpu-validation.md
+          - "BSC MareNostrum 5 workshop configuration": guides/training-bsc-workshop.md
+          - "HPC budget view": guides/training-hpc-budget.md
+          - "HPC profile and connection diagnostics": guides/training-hpc-profiles.md
+          - "HPC query coordination": guides/training-hpc-query-coordinator.md
+          - "HPC software discovery": guides/training-hpc-software-discovery.md
+          - "Training Studio: managed HPC transfers": guides/training-hpc-transfer-roadmap.md
+          - "MareNostrum connection discovery": guides/training-marenostrum-discovery.md
+          - "Runtime evidence ingestion": guides/training-runtime-evidence.md
+          - "Runtime provenance v1": guides/training-runtime-provenance.md
+          - "SLURM allocation reconciliation": guides/training-slurm-reconciliation.md
+          - "TPU provider audit and preflight": guides/training-tpu-provider.md
+          - "Local worker status": guides/training-worker-status.md
+      - Checkpoints and evolution:
+          - "Capibara Evolution Engine": guides/checkpoint-evolution-engine.md
+          - "Hybrid State Cache v0.1": guides/hybrid-state-cache.md
+  - Research:
+      - research/README.md
+      - "Canonical architecture": research/01_architecture.md
+      - "Efficient attention and CAMA": research/02_memory.md
+      - "CSER and CDI": research/03_scaling_data.md
+      - "CETA and CAMoE": research/04_training.md
+      - "Checkpoint genealogy": research/05_checkpoints.md
+      - "CDE and CQE": research/06_platforms.md
+      - "Experimental protocol": research/07_protocol.md
+      - "Initial bibliography": research/08_bibliography.md
+      - "State of the art and experimental backlog": research/08_state_of_art_backlog.md
+      - "Preliminary integration audit": research/architecture_integration_audit.md
+      - "Canonical core deep static audit": research/canonical_core_deep_audit.md
   - API Reference:
       - Core: api/core.md
       - Layers: api/layers.md

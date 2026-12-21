@@ -8,7 +8,16 @@ built around a native hybrid SSM + attention backbone.
 - Native hybrid backbone: interleaved Transformer and Mamba blocks with
   L-MTP heads, trainable on CPU (Google Axion) with JAX (see below).
 - Multi-backend core runtime (CPU, optional GPU/TPU).
-- Training modules (consensus, strategies, federated paths, L-MTP).
+- Training modules: the canonical L-MTP path in `training/`, with experimental
+  code (consensus, strategies, federated paths) kept in `training/research/`.
+- Training Studio: a CPU-laptop control plane for remote GPU/TPU training —
+  FastAPI training API, Phoenix LiveView UI and a Tauri desktop shell with a
+  Linux `.deb` candidate (see below).
+- HPC layer for MareNostrum 5 (EuroHPC): native JAX distributed entry point,
+  SLURM provider, runtime/code staging and budgets with explicit,
+  operator-confirmed submission.
+- Checkpoint Evolution Engine: verifiable checkpoint descriptors, genealogy,
+  evaluation protocols, ranking and Pareto fronts (no automatic promotion).
 - Inference modules: INT8 and other quantization paths, KV cache and
   KV-cache compression, speculative decoding, Think-Anywhere and
   special-token streaming filters.
@@ -20,39 +29,42 @@ built around a native hybrid SSM + attention backbone.
 
 ## Repository in numbers
 
-Measured on 2026-12-07 at commit `bc1bf9f` with the commands in
+Measured on 2026-12-21 at commit `7cd92a6` with the commands in
 [Reproduce metrics](#reproduce-metrics). These figures change with every
 merge; re-run the commands for current values.
 
 | Metric | Value |
 |---|---:|
-| Python files | 609 |
-| Markdown files | 80 |
-| Python LOC | ~186,000 |
-| Test files (`test_*.py`) | 56 |
-| Test functions (`def test_*`, `async def test_*`) | ~925 |
+| Python files | 793 |
+| Markdown files | 145 |
+| Python LOC | ~200,600 |
+| Test files (`test_*.py`) | 137 |
+| Test functions (`def test_*`, `async def test_*`, including methods) | ~1,265 |
+
+The Training Studio also adds Elixir (`apps/training_studio/`) and Rust
+(`apps/training_studio_desktop/src-tauri/`) sources, not counted above.
 
 ### Python LOC by top-level folder
 
 | Folder | LOC |
 |---|---:|
-| `training` | 34,857 |
-| `capibara` | 21,667 |
-| `core` | 17,902 |
-| `scripts` | 14,892 |
-| `tests` | 13,677 |
-| `data` | 11,537 |
-| `services` | 11,241 |
-| `sub_models` | 10,442 |
-| `agents` | 9,978 |
-| `utils` | 8,729 |
+| `training` | 36,061 |
+| `capibara` | 21,683 |
+| `tests` | 19,153 |
+| `core` | 17,912 |
+| `services` | 16,532 |
+| `scripts` | 15,489 |
+| `data` | 11,549 |
+| `sub_models` | 10,447 |
+| `agents` | 9,984 |
+| `utils` | 8,744 |
 
 ```mermaid
 xychart-beta
     title "Python LOC by Folder (Top 10)"
-    x-axis [training, capibara, core, scripts, tests, data, services, sub_models, agents, utils]
-    y-axis "LOC" 0 --> 36000
-    bar [34857, 21667, 17902, 14892, 13677, 11537, 11241, 10442, 9978, 8729]
+    x-axis [training, capibara, tests, core, services, scripts, data, sub_models, agents, utils]
+    y-axis "LOC" 0 --> 38000
+    bar [36061, 21683, 19153, 17912, 16532, 15489, 11549, 10447, 9984, 8744]
 ```
 
 ## Current reality
@@ -69,6 +81,9 @@ Known limitations:
 Pending technical work lives in a single file:
 
 - **[`BACKLOG.md`](./BACKLOG.md)** — concrete, verifiable pending items with scope and exit criteria.
+
+The operational acceptance plan of the Training Studio (gates V01–V10) lives in
+[`docs/guides/training-studio-handoff.md`](docs/guides/training-studio-handoff.md).
 
 The previous auto-generated `TODOs.md`, `TODOs_PRIORITIZED.md` and 20 per-folder `TODOs.md` files were removed on 2026-04-20 because they were low-signal regex scrapes that conflated code comments with real pending work.
 
@@ -120,6 +135,13 @@ print(f"Using backend: {backend.name}")
 pytest tests/ -v
 ```
 
+CI runs specialized workflows in `.github/workflows/`: `python-app.yml`
+(imports, lint, pytest, coverage gates), `canonical-core.yml`, `hpc.yml`
+(HPC control plane and JAX CPU collective smoke), `training-mutation.yml` and
+`core-mutation.yml` (targeted mutation suites), `checkpoint-evolution.yml`,
+`training-studio.yml` (Phoenix), `training-studio-desktop.yml`,
+`training-studio-linux-package.yml` (`.deb`) and `docs.yml`.
+
 Coverage:
 
 ```bash
@@ -140,16 +162,24 @@ python -m benchmarks run
   submodel contract (`docs/architecture/overview.md`).
   - `core/think_anywhere/` — Think-Anywhere reasoning module (see below).
   - `core/special_tokens/` — structured meta-token framework (see below).
-- `training/`: training systems and strategies.
+- `training/`: canonical training path (see `training/README.md`).
   - `training/data_capture/` — training data capture pipeline (see below).
+  - `training/hpc/` — EuroHPC/MareNostrum 5 layer: JAX distributed runtime,
+    trainer and checkpoints, SLURM client, providers, accounting.
+  - `training/research/` — experimental code, not on the canonical path.
 - `inference/`: inference engines and quantization paths
   (`capibara/inference/` adds KV-cache compression, speculative decoding
   and watermarking).
 - `data/`: datasets, processing, and loading.
 - `capibara/`: specialized modules (VQ, SSM, routers, optimizations).
 - `services/`: optional service-level integrations.
+  - `services/training/` — Training API and control plane (FastAPI, SQLite
+    journals, datasets, registry, Evolution Engine).
+- `apps/`: `training_studio/` (Phoenix LiveView) and
+  `training_studio_desktop/` (Tauri v2 shell and Linux packaging).
 - `sub_models/`: specialized expert modules.
-- `scripts/`: training launchers, corpus tooling and GGUF export.
+- `scripts/`: training launchers (including `train_jax_hpc.py` and
+  `slurm/train_marenostrum5.sh`), corpus tooling and GGUF export.
 - `tests/`: unit/integration/security/numerical-regression/benchmark tests.
 - `docs/`: project documentation.
 
@@ -670,16 +700,59 @@ TPU v6e support lives in `training/tpu/` (`TPUv6eRobustTrainer`,
 `TPUv6eConfig` and related strategies). There is no standalone TPU launcher
 script in `scripts/` yet.
 
+## Training Studio and HPC control plane
+
+Design principle: a CPU-only laptop coordinates; GPU/TPU compute stays
+remote. One local SQLite database is the operational authority, GPFS holds
+heavy remote artifacts and GitHub holds code and sanitized scientific
+metadata. Submissions are explicit and atomically claimed; an ambiguous
+(`UNCERTAIN`) result blocks further work until an operator reconciles it.
+Nothing is retried or dispatched to a GPU automatically.
+
+| Component | Path | Guide |
+|---|---|---|
+| Training API (FastAPI, private MVP) | `services/training/` | `docs/guides/training-api.md` |
+| Studio UI (Phoenix LiveView, loopback, Basic Auth) | `apps/training_studio/` | `apps/training_studio/README.md` |
+| Desktop shell (Tauri v2) and Linux `.deb` | `apps/training_studio_desktop/` | `docs/guides/training-linux-package.md` |
+| MareNostrum 5 provider, SLURM discovery, staging | `training/hpc/`, `services/training/` | `docs/guides/hpc-remote-provider.md`, `docs/guides/training-marenostrum-discovery.md` |
+| Native JAX HPC entry point | `scripts/train_jax_hpc.py` | `docs/guides/hpc-jax-experiments.md` |
+| Checkpoint Evolution Engine | `services/training/evolution*.py` | `docs/guides/checkpoint-evolution-engine.md` |
+| Google TPU preflight (dispatch disabled) | `training/hpc/providers/google_tpu.py` | `docs/guides/training-tpu-provider.md` |
+
+**Status (2026-12-16, `main@27c491b`):** CI stabilization is closed — 7/7
+workflows green, safety mutations 26/26, Evolution mutations 60/60 — but this
+is CPU/simulated evidence. The Linux `.deb` is an unsigned development
+candidate, not a release. Operational validation (install, native UI, MN5
+preflight, a one-GPU smoke job, a small training run with Orbax restore) is
+pending and tracked in `docs/guides/training-studio-handoff.md` and
+`BACKLOG.md` ISSUE-014 … ISSUE-016.
+
+Run the API and the UI locally:
+
+```bash
+pip install -r requirements-training-api.txt
+uvicorn services.training.app:app_factory --factory --host 127.0.0.1 --port 8890
+
+cd apps/training_studio && mix deps.get && mix phx.server   # http://127.0.0.1:4001
+```
+
+Both require their secrets in the environment (`CAPIBARA_TRAINING_TOKEN`,
+`CAPIBARA_TRAINING_PROFILE`, `SECRET_KEY_BASE`, `STUDIO_PASSWORD`,
+`TRAINING_API_TOKEN`); see the guides above. Never expose them on a public
+interface.
+
 ## Research program and HPC
 
 - **Research program** — `docs/research/` specifies the open research lines
   (SSM, attention, memory, experts, data, scaling, compression, distributed
   training, training evolution). It is a specification, not a list of
-  implemented features.
-- **MareNostrum 5 (EuroHPC)** — training on MareNostrum 5 is planned but not
-  ready: the plan and its status are in
-  `docs/guides/marenostrum5-training.md`, and the pending work is tracked in
-  `BACKLOG.md` (ISSUE-009 … ISSUE-013).
+  implemented features. `docs/research/08_state_of_art_backlog.md` records
+  external candidates (Mamba-2 JAX, Pallas, linear attention…) with their
+  experimental gates; none is accepted yet.
+- **MareNostrum 5 (EuroHPC)** — the code path exists (native JAX entry point,
+  SLURM template, provider and staging) but has not run on MareNostrum 5 in
+  its current version. Status and plan: `docs/guides/marenostrum5-training.md`;
+  pending work: `BACKLOG.md` ISSUE-010 … ISSUE-013.
 
 ## Reproduce metrics
 
@@ -688,8 +761,9 @@ script in `scripts/` yet.
 rg --files -g "*.py" -g "!**/.venv/**" -g "!**/venv/**" -g "!**/.git/**" | wc -l
 rg --files -g "*.md" -g "!**/.venv/**" -g "!**/venv/**" -g "!**/.git/**" | wc -l
 
-# Test functions
-rg -n "^(async )?def test_" -g "*.py" -g "!**/venv/**" -g "!**/.git/**" | wc -l
+# Test files and test functions (including test methods inside classes)
+rg --files -g "test_*.py" | wc -l
+rg -n "^\s*(async )?def test_" -g "*.py" -g "!**/venv/**" -g "!**/.git/**" | wc -l
 ```
 
 ## License
