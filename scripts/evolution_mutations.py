@@ -1,5 +1,6 @@
 """Small deterministic safety mutation suite; no dependency downloads."""
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -27,39 +28,122 @@ MUTANTS = {
 }
 
 
+STORE_MUTANTS = {
+    "catalog membership": ('db.execute("SELECT 1 FROM artifacts WHERE sha256=?", (node["artifact"],)).fetchone()', 'True'),
+    "batch lineage": ('e.lineage(list(items.values()))', 'pass'),
+    "approval binding": ('e.digest(report) == approved_digest', 'True'),
+    "receipt integrity": ('e.digest(payload) == receipt', 'True'),
+    "receipt ambiguity": ('and ident not in evidence', 'and True'),
+    "verified ranking gate": ('if i in verified}', 'if True}'),
+    "scheduler ranking gate": ('if i in scheduler_verified}', 'if True}'),
+    "scheduler receipt uniqueness": ('existing[0] == receipt', 'True'),
+    "dispatch immutable binding": ('previous == (digest, canonical(binding))', 'True'),
+    "scheduler observation integrity": ('e.digest(proof) == ident', 'True'),
+    "cancelled dispatch": ('queued is None or not queued[0]', 'True'),
+    "ranking integrity": ('e.digest(payload) == ident', 'True'),
+}
+
+
+INTEGRITY_MUTANTS = {
+    "exact artifact bytes": ('sha.hexdigest() == node["artifact"]', 'True'),
+    "tensor finiteness": ('(value[0] & mask) != mask', 'True'),
+    "tensor schema": ('e.digest(schema) == node["tensors"]', 'True'),
+    "parameter count": ('count == node["parameters"]', 'True'),
+    "byte offsets": ('start == pos', 'True'),
+    "trailing bytes": ('pos == before.st_size - 8 - size and not stream.read(1)', 'True'),
+    "supported checkpoint kind": ('node["kind"] == "weights"', 'True'),
+    "local catalog ownership": ('artifact["owner"] in ("local", "gpfs")', 'True'),
+}
+
+
+NATIVE_MUTANTS = {
+    "native directory identity": ('before["sha256"] == node["artifact"]', 'True'),
+    "native directory recheck": ('directory_identity(artifact["locator"]) == before', 'True'),
+    "native finite state": ('bool(jax.device_get(jax.numpy.all(jax.numpy.isfinite(leaf))))', 'True'),
+    "native template": ('schema == reference and tree == expected_tree', 'True'),
+    "native schema": ('e.digest(schema) == node["tensors"]', 'True'),
+    "native parameters": ('count == node["parameters"]', 'True'),
+    "native step": ('int(value) == node["step"]', 'True'),
+    "native process gate": ('jax.process_count() == 1', 'True'),
+    "native dataset binding": ('expected_metadata.get("dataset_manifest_sha256") == node["dataset"]', 'True'),
+}
+
+
+SCHEDULER_MUTANTS = {
+    "scheduler exact job": ('ident == scheduler_id', 'True'),
+    "scheduler exact request": ('name == expected_name', 'True'),
+    "scheduler terminal state": ('state == "COMPLETED" and exit_code == "0:0"', 'exit_code == "0:0"'),
+    "scheduler exit code": ('state == "COMPLETED" and exit_code == "0:0"', 'state == "COMPLETED"'),
+    "scheduler provider": ('job["target"] == "marenostrum5"', 'True'),
+    "scheduler dispatch binding": ('binding == expected', 'True'),
+}
+
+
+QUEUE_MUTANTS = {
+    "benchmark digest": ('e.digest(manifest) == spec["benchmark"]', 'True'),
+    "benchmark objective coverage": ('set(datasets) == set(spec["objectives"])', 'True'),
+    "queue immutability": ('prior[:2] == (e.digest(payload), canonical(payload))', 'True'),
+    "queue cancellation barrier": ('self._dispatch_state(db, request_id) == "QUEUED", "Bound evaluation', 'True, "Bound evaluation'),
+    "queue budget debiting": ('available -= cost', 'pass'),
+    "queue cumulative budget": ('available is None or cost > available', 'False'),
+    "queue device geometry": ('job["devices"] % budget["devices_per_node"] != 0', 'False'),
+    "queue TPU gate": ('target == Target.GOOGLE_TPU', 'False'),
+    "queue staged benchmarks": ('not all(plan_route(Task.LARGE_EVAL, ds, capabilities, preferred=target).selected == target\n                         for ds in row["manifest"]["datasets"].values())', 'False'),
+    "queue unreconciled budget": ('if unreconciled:', 'if False:'),
+}
+
+
 def run():
-    source = (ROOT / "services/training/evolution.py").read_text()
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         dest = path / "services/training"
         dest.mkdir(parents=True)
-        module = dest / "evolution.py"
+        for name in ("evolution.py", "evolution_store.py", "artifact_catalog.py", "evolution_integrity.py", "evolution_orbax.py", "evolution_scheduler.py", "evolution_queue.py"):
+            shutil.copyfile(ROOT / "services/training" / name, dest / name)
+        router = path / "training/hpc"
+        router.mkdir(parents=True)
+        shutil.copyfile(ROOT / "training/hpc/compute_router.py", router / "compute_router.py")
         shutil.copytree(ROOT / "tests/evolution", path / "tests", ignore=shutil.ignore_patterns("__pycache__"))
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(path))
 
-        def test(code):
-            compile(code, str(module), "exec")
-            module.write_text(code)
+        def test():
             return subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"],
                                   cwd=path, env=env, capture_output=True, text=True, timeout=30)
 
-        baseline = test(source)
+        baseline = test()
         if baseline.returncode:
             raise RuntimeError(baseline.stderr)
+        count = re.search(r"Ran (\d+) tests?", baseline.stderr)
+        if not count:
+            raise RuntimeError("Missing baseline test count")
         survived = []
-        for name, (old, new) in MUTANTS.items():
-            if source.count(old) != 1:
-                raise RuntimeError(f"Stale mutant: {name}")
-            result = test(source.replace(old, new))
-            # A changed assertion or unexpected exception indicates rejection behavior changed;
-            # compilation or test discovery failures never count as a killed mutant.
-            if result.returncode == 0:
-                survived.append(name)
-            elif "Ran 15 tests" not in result.stderr or "Failed to import test module" in result.stderr:
-                raise RuntimeError(result.stderr)
-            else:
-                print(f"KILLED: {name}")
-        print(f"{len(MUTANTS)-len(survived)}/{len(MUTANTS)} killed")
+        total = 0
+        for filename, mutants in (("evolution.py", MUTANTS), ("evolution_store.py", STORE_MUTANTS),
+                                  ("evolution_integrity.py", INTEGRITY_MUTANTS),
+                                  ("evolution_orbax.py", NATIVE_MUTANTS),
+                                  ("evolution_scheduler.py", SCHEDULER_MUTANTS),
+                                  ("evolution_queue.py", QUEUE_MUTANTS)):
+            module = dest / filename
+            source = module.read_text()
+            for name, (old, new) in mutants.items():
+                total += 1
+                if source.count(old) != 1:
+                    raise RuntimeError(f"Stale mutant: {name}")
+                changed = source.replace(old, new)
+                compile(changed, str(module), "exec")
+                module.write_text(changed)
+                try:
+                    result = test()
+                finally:
+                    module.write_text(source)
+                if result.returncode == 0:
+                    survived.append(name)
+                elif (not re.search(r"Ran " + count.group(1) + r" tests?\b", result.stderr)
+                      or "Failed to import test module" in result.stderr):
+                    raise RuntimeError(result.stderr)
+                else:
+                    print(f"KILLED: {name}")
+        print(f"{total-len(survived)}/{total} killed")
         if survived:
             raise RuntimeError(f"Survived: {survived}")
 

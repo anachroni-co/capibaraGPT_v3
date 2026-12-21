@@ -3,6 +3,8 @@ import argparse
 import json
 from pathlib import Path
 from .evolution import checkpoint, from_snapshot, request, selection
+from .evolution_store import EvolutionStore
+from .evolution_queue import EvaluationQueue
 
 
 def read(path):
@@ -110,6 +112,30 @@ def main(argv=None):
     else:
         result = selection(read(args.records), read(args.protocol), read(args.evidence),
                            frozenset(read(args.approved_digests)), read(args.snapshots))
+    else:
+        store = EvolutionStore(args.database)
+        if args.command == "register":
+            result = {"registered": store.register(read(args.records), read(args.snapshots))}
+        elif args.command == "approve":
+            result = {"receipt": store.approve(read(args.protocol), read(args.request),
+                                               read(args.report), args.approved_digest)}
+        elif args.command == "bind-job":
+            result = {"binding": store.bind_evaluation_job(read(args.protocol), read(args.request),
+                                                          args.scheduler_id, args.reviewed_dispatch_digest)}
+        elif args.command in ("rank-stored", "rank-verified", "rank-attested"):
+            result = store.rank(read(args.protocol), read(args.receipts), read(args.snapshots),
+                                verify_files=args.command != "rank-stored",
+                                require_scheduler=args.command == "rank-attested")
+        elif args.command == "queue-add":
+            result = {"request": EvaluationQueue(store).enqueue(read(args.protocol), read(args.request),
+                                                                read(args.manifest), int(args.priority))}
+        elif args.command == "queue-list":
+            result = EvaluationQueue(store).list()
+        elif args.command == "queue-cancel":
+            EvaluationQueue(store).cancel(args.request_id)
+            result = {"cancelled": args.request_id}
+        else:
+            result = store.history(args.ranking_id)
     print(json.dumps(result, sort_keys=True, indent=2, allow_nan=False))
 
 

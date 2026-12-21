@@ -3,12 +3,14 @@ import tempfile
 import unittest
 import subprocess
 import tarfile
+import hashlib
+from unittest.mock import patch
 
 from services.training.source_snapshot import build_source_snapshot, inspect_source
 from services.training.native_inputs import NativeInputs
 from services.training.runtime_transfer import SourceTransfer, RuntimeTransferQueue, configured_runtime_queue
 from services.training.connectivity import Connectivity
-from test_hpc_runtime_transfer import FakeTransfer
+from tests.unit.test_hpc_runtime_transfer import FakeTransfer
 
 
 class SourceSnapshotTest(unittest.TestCase):
@@ -37,6 +39,12 @@ class SourceSnapshotTest(unittest.TestCase):
         with tarfile.open(archive, "r:") as stream:
             self.assertEqual(stream.getnames(), ["main.py"])
         self.assertNotIn(str(self.repo), str(first))
+
+    def test_archive_sha256_without_python311_file_digest(self):
+        archive = self.base / "source.tar"
+        with patch("hashlib.file_digest", create=True, side_effect=AssertionError("Python 3.11-only API")):
+            manifest = build_source_snapshot(self.repo, archive)
+        self.assertEqual(manifest["archive_sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
 
     def test_dirty_and_untracked_source_rejected(self):
         (self.repo / "untracked.txt").write_text("unapproved")
