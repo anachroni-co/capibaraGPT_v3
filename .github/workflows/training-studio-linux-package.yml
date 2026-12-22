@@ -66,7 +66,7 @@ jobs:
           curl --fail --location --proto '=https' --proto-redir '=https' "$TOOL_URL" -o "$APPIMAGETOOL"
           chmod +x "$APPIMAGETOOL"
           bash scripts/desktop/build-linux-appimage.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: training-studio-linux-amd64-candidate
           path: dist/
