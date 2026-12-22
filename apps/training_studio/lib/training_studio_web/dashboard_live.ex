@@ -1,10 +1,13 @@
 defmodule TrainingStudioWeb.DashboardLive do
   use Phoenix.LiveView, layout: false
-  alias TrainingStudio.ApiClient
+  alias TrainingStudio.{ApiClient, EvolutionState}
+  alias TrainingStudioWeb.EvolutionPanel
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
       status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, runtime_wheelhouses: nil, source_revisions: nil, runtime_transfers: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
+    socket = assign(socket, evolution: EvolutionState.new(), evolution_observation: nil,
+      poll_cycle: 0, poll_generation: nil)
     {:ok, if(connected?(socket), do: socket |> refresh() |> load_connectivity(), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -21,7 +24,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   end
 
   defp change_connectivity(socket, enabled) do
-    socket = socket |> invalidate_remote() |> assign(connectivity_confirm: false, polling: false, hpc_preflight: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, status: nil)
+    socket = socket |> invalidate_remote() |> assign(connectivity_confirm: false, polling: false, evolution_observation: nil, hpc_preflight: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, status: nil)
     case ApiClient.request(:post, "/connectivity", %{remote_enabled: enabled}) do
       {:ok, %{"remote_enabled" => ^enabled} = result} ->
         assign(socket, connectivity: result, connectivity_error: nil)
@@ -51,7 +54,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   defp load_attempts(socket) do
     id = (socket.assigns.selected || %{})["id"]
     socket = if id != socket.assigns.science_experiment, do: invalidate_remote(socket), else: socket
-    socket = if id != socket.assigns.science_experiment, do: assign(socket, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: id), else: socket
+    socket = if id != socket.assigns.science_experiment, do: assign(socket, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: id, evolution_observation: nil), else: socket
     socket = assign(socket, attempts: [], recovery_enabled: false, recovery_step: nil, confirm: nil)
     case socket.assigns.selected do
       %{"id" => id} ->
@@ -75,7 +78,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   end
 
   defp clear_monitor(socket), do: socket |> invalidate_remote() |> assign(status: nil, metrics: [], logs: nil,
-    checkpoints: nil, accounting: nil, polling: false, monitor_error: nil)
+    checkpoints: nil, accounting: nil, polling: false, monitor_error: nil, evolution_observation: nil)
 
   # Keep the physical request slot occupied until completion, even when its
   # result has become stale. Cancelling an HTTP client cannot cancel SSH on
@@ -140,6 +143,23 @@ defmodule TrainingStudioWeb.DashboardLive do
     do: assign(socket, metrics: points, monitor_error: nil)
   defp apply_remote(socket, :logs, {:ok, {:ok, %{"text" => text}}}) when is_binary(text),
     do: assign(socket, logs: text, monitor_error: nil)
+  defp apply_remote(socket, {:inspect, :checkpoints, "checkpoints"},
+      {:ok, {:ok, %{"checkpoints" => rows} = result}}) when is_list(rows),
+    do: assign(socket, checkpoints: rows, evolution_observation: result["evolution"], monitor_error: nil)
+  defp apply_remote(socket, {:inspect, :checkpoints, "checkpoints"}, _),
+    do: assign(socket, polling: false, evolution_observation: nil, monitor_error: "Inventario de checkpoints no disponible")
+  defp apply_remote(socket, {:evolution_page, offset}, {:ok, {:ok, result}}),
+    do: assign(socket, evolution: EvolutionState.load_page(offset, result))
+  defp apply_remote(socket, {:evolution_page, offset}, _),
+    do: assign(socket, evolution: EvolutionState.load_page(offset, nil))
+  defp apply_remote(socket, :evolution_rank, {:ok, {:ok, result}}),
+    do: assign(socket, evolution: EvolutionState.load_ranking(socket.assigns.evolution, result))
+  defp apply_remote(socket, :evolution_rank, _),
+    do: assign(socket, evolution: EvolutionState.rank_error(socket.assigns.evolution))
+  defp apply_remote(socket, :evolution_backfill, {:ok, {:ok, %{"status" => _} = result}}),
+    do: assign(socket, evolution_observation: result, monitor_error: nil)
+  defp apply_remote(socket, :evolution_backfill, _),
+    do: assign(socket, evolution_observation: nil, monitor_error: "Reconciliación Evolution no disponible; revisa la evidencia")
   defp apply_remote(socket, {:inspect, key, kind}, {:ok, {:ok, result}}) when is_map(result),
     do: assign(socket, [{key, result[kind]}, {:monitor_error, nil}])
   defp apply_remote(socket, :preview, {:ok, {:ok, %{"manifest" => manifest, "sha256" => sha} = snapshot}})
@@ -470,7 +490,7 @@ defmodule TrainingStudioWeb.DashboardLive do
         body, fn k, acc -> Map.put(acc, k, String.to_integer(Map.fetch!(params, k))) end)
       body = Map.put(body, "learning_rate", String.to_float(Map.fetch!(params, "learning_rate")))
       case ApiClient.request(:post, "/experiments", body) do
-        {:ok, exp} -> {:noreply, refresh(assign(socket, selected: exp, status: nil, metrics: [], logs: nil, polling: false, checkpoints: nil, accounting: nil, confirm: nil, notice: "Borrador creado")) |> load_attempts()}
+        {:ok, exp} -> {:noreply, refresh(assign(socket, selected: exp, status: nil, metrics: [], logs: nil, polling: false, checkpoints: nil, accounting: nil, evolution_observation: nil, confirm: nil, notice: "Borrador creado")) |> load_attempts()}
         {:error, e} -> {:noreply, assign(socket, :error, e)}
       end
     rescue
@@ -480,7 +500,7 @@ defmodule TrainingStudioWeb.DashboardLive do
   def handle_event("select", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.experiments, &(&1["id"] == id)) do
       nil -> {:noreply, socket}
-      exp -> {:noreply, assign(socket, selected: exp, status: nil, confirm: nil, metrics: [], logs: nil, polling: false, monitor_error: nil, checkpoints: nil, accounting: nil) |> load_attempts()}
+      exp -> {:noreply, assign(socket, selected: exp, status: nil, confirm: nil, metrics: [], logs: nil, polling: false, monitor_error: nil, checkpoints: nil, accounting: nil, evolution_observation: nil) |> load_attempts()}
     end
   end
   def handle_event("ask", %{"action" => action}, socket) when action in ["submit", "cancel"] do
@@ -506,12 +526,15 @@ defmodule TrainingStudioWeb.DashboardLive do
   end
   def handle_event("monitor", _, socket), do: {:noreply, monitor(socket)}
   def handle_event("polling", _, socket) do
-    if socket.assigns.polling do
-      {:noreply, assign(socket, :polling, false)}
-    else
-      generation = make_ref()
-      Process.send_after(self(), {:monitor_tick, generation}, 15_000)
-      {:noreply, assign(socket, polling: true, poll_generation: generation)}
+    cond do
+      socket.assigns.polling ->
+        {:noreply, assign(socket, polling: false, poll_generation: nil)}
+      not polling_allowed?(socket) ->
+        {:noreply, assign(socket, polling: false, monitor_error: "Monitor periódico requiere conexión y trabajo confirmado")}
+      true ->
+        generation = make_ref()
+        Process.send_after(self(), {:monitor_tick, generation}, 15_000)
+        {:noreply, assign(socket, polling: true, poll_generation: generation, poll_cycle: 0)}
     end
   end
   def handle_event("logs", %{"stream" => stream}, %{assigns: %{selected: %{"id" => id, "job_id" => job}}} = socket)
@@ -522,6 +545,37 @@ defmodule TrainingStudioWeb.DashboardLive do
       when kind in ["checkpoints", "accounting"] and is_binary(job) do
     key = if kind == "checkpoints", do: :checkpoints, else: :accounting
     {:noreply, start_remote(socket, {:inspect, key, kind}, :get, "/experiments/#{id}/#{kind}")}
+  end
+  def handle_event("evolution_page", %{"direction" => direction}, %{assigns: %{remote_task: nil}} = socket) do
+    case EvolutionState.page_offset(socket.assigns.evolution, direction) do
+      {:ok, offset} ->
+        {:noreply, socket |> assign(evolution: EvolutionState.new())
+          |> start_remote({:evolution_page, offset}, :get, "/evolution/checkpoints?limit=#{EvolutionState.page_size()}&offset=#{offset}")}
+      :error -> {:noreply, socket}
+    end
+  end
+  def handle_event("evolution_toggle", %{"checkpoint" => id, "bundle" => bundle},
+      %{assigns: %{remote_task: nil}} = socket) do
+    {:noreply, assign(socket, evolution: EvolutionState.toggle(socket.assigns.evolution, id, bundle))}
+  end
+  def handle_event("evolution_clear", _, %{assigns: %{remote_task: nil}} = socket) do
+    {:noreply, assign(socket, evolution: EvolutionState.clear_selection(socket.assigns.evolution))}
+  end
+  def handle_event("evolution_rank", _, %{assigns: %{remote_task: nil}} = socket) do
+    case EvolutionState.rank_payload(socket.assigns.evolution) do
+      {:ok, payload} ->
+        {:noreply, socket |> assign(evolution: %{socket.assigns.evolution | ranking: nil, error: nil})
+          |> start_remote(:evolution_rank, :post, "/evolution/rank", payload)}
+      :error -> {:noreply, assign(socket, evolution: EvolutionState.rank_error(socket.assigns.evolution))}
+    end
+  end
+  def handle_event("evolution_backfill", _, %{assigns: %{remote_task: nil, selected: %{"id" => id}}} = socket) do
+    if polling_allowed?(socket) do
+      {:noreply, socket |> assign(evolution_observation: nil)
+        |> start_remote(:evolution_backfill, :post, "/experiments/#{id}/evolution/reconcile")}
+    else
+      {:noreply, socket}
+    end
   end
   def handle_event("compare_toggle", %{"id" => id}, socket) do
     allowed = Enum.any?(socket.assigns.experiments, &(&1["id"] == id and is_binary(&1["job_id"])))
@@ -591,11 +645,28 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def handle_info({:monitor_tick, generation}, socket) do
     if socket.assigns.polling and socket.assigns[:poll_generation] == generation do
-      socket = monitor(socket)
+      socket = cond do
+        not polling_allowed?(socket) -> assign(socket, polling: false, poll_generation: nil)
+        socket.assigns.remote_task != nil -> socket
+        true -> periodic_monitor(socket)
+      end
       if socket.assigns.polling, do: Process.send_after(self(), {:monitor_tick, generation}, 15_000)
       {:noreply, socket}
     else
       {:noreply, socket}
+    end
+  end
+
+  defp polling_allowed?(%{assigns: %{selected: %{"job_id" => job}, connectivity: %{"remote_enabled" => true}}} = socket)
+      when is_binary(job), do: not recovery_pending?(socket.assigns)
+  defp polling_allowed?(_), do: false
+
+  defp periodic_monitor(%{assigns: %{selected: %{"id" => id}, poll_cycle: cycle}} = socket) do
+    {operation, next} = EvolutionState.poll_operation(cycle)
+    socket = assign(socket, poll_cycle: next)
+    case operation do
+      :metrics -> monitor(socket)
+      :checkpoints -> start_remote(socket, {:inspect, :checkpoints, "checkpoints"}, :get, "/experiments/#{id}/checkpoints")
     end
   end
 
@@ -908,6 +979,7 @@ defmodule TrainingStudioWeb.DashboardLive do
         </section>
         <pre :if={@comparison}><%= Jason.encode!(@comparison, pretty: true) %></pre>
       </section>
+      <EvolutionPanel.panel state={@evolution} busy={@remote_task != nil}/>
       <section :if={@selected}><h2>Detalle del experimento</h2>
         <p><%= @selected["id"] %> · <%= @selected["state"] %></p>
         <p>SLURM original: <%= @selected["job_id"] || "Sin ID confirmado" %></p>
@@ -946,7 +1018,8 @@ defmodule TrainingStudioWeb.DashboardLive do
         <div :if={@selected["job_id"]}>
           <h3>Monitor de entrenamiento</h3>
           <button phx-click="monitor" disabled={@remote_task != nil}>Actualizar métricas</button>
-          <button phx-click="polling"><%= if @polling, do: "Detener actualización", else: "Actualizar cada 15 s" %></button>
+          <button phx-click="polling"><%= if @polling, do: "Detener actualización", else: "Monitor periódico (15 s)" %></button>
+          <p>En monitor periódico se intercalan tres consultas de métricas y una de checkpoints; no se acumulan consultas si hay una operación en curso.</p>
           <p :if={@monitor_error} role="alert"><%= @monitor_error %> · los datos previos pueden estar desactualizados.</p>
           <p :if={@metrics == []}>Sin métricas disponibles.</p>
           <div :if={@metrics != []}>
@@ -965,6 +1038,8 @@ defmodule TrainingStudioWeb.DashboardLive do
           <p>La conciliación no libera reservas automáticamente.</p>
           <button phx-click="inspect" disabled={@remote_task != nil} phx-value-kind="checkpoints">Consultar checkpoints</button>
           <button phx-click="inspect" disabled={@remote_task != nil} phx-value-kind="accounting">Consultar consumo SLURM</button>
+          <button phx-click="evolution_backfill" disabled={@remote_task != nil || !(@connectivity && @connectivity["remote_enabled"]) || recovery_pending?(assigns)}>Reconciliar historial Evolution</button>
+          <EvolutionPanel.observation summary={@evolution_observation}/>
           <p>La presencia de metadatos no certifica que un checkpoint sea recuperable.</p>
           <div :if={can_recover?(assigns)}>
             <button :for={cp <- @checkpoints || []} :if={cp["metadata_present"]} phx-click="ask_recover" phx-value-step={cp["step"]}>Recuperar paso <%= cp["step"] %></button>

@@ -153,201 +153,406 @@ approved report digest, separately from unevaluated checkpoints. These are
 metadata checks, not physical verification or scheduler attestation. No remote
 submission or private registry publication is enabled by this change.
 
-## Phase 4b — persistent local evolution history
+### Runtime branch validation
+Resume monotonicity is tested across distinct attempts so observation uniqueness
+cannot mask a non-advancing resume. The CPU workflow also runs on the runtime
+branch. No remote compute is dispatched.
 
-The existing Studio SQLite database and ArtifactCatalog remain the storage and
-locator authority. The opt-in EvolutionStore extension initializes three
-metadata tables and an independent schema version in the **same database**.
-It does not create a second checkpoint database, copy weights, or persist
-private snapshot manifests. Registration validates the supplied pinned manifest
-and catalog membership, then validates the complete ancestry in one SQLite
-transaction. Repeated identical descriptors are idempotent. Local metadata is
-append-only through the service; SQLite administrators remain trusted.
+## Phase 4.2a — physical file integrity
+`verify_checkpoint_file` uses the existing ArtifactCatalog on the physical owner (local or GPFS), streams SHA-256 with a byte budget and rejects changed files, symlinks and size mismatches. Run only on trusted immutable operator-controlled paths; concurrent hostile directory replacement is outside this contract. The receipt is byte evidence only, not a trusted evaluation report, restore proof or finite tensor check. GCS objects and Orbax directory manifests require separate adapters; reuse training/hpc/jax_checkpoint.py for full-state restore. No remote jobs or catalog writes are performed.
 
-Explicit operator workflow (existing studio.db and reviewed inputs required):
+## Phase 4.2b — manifest-bound restore contract
+The catalog artifact is the SHA-256 of a JSON manifest `{version: 1, files: [{path, size_bytes, sha256}]}` (actual JSON keys quoted). `directory_inventory` builds the sorted file inventory on an operator-controlled immutable directory. Keep the manifest outside the checkpoint directory; register its actual byte digest and size in ArtifactCatalog. `verify_restore` checks the manifest, exact file inventory before and after the existing `training.hpc.jax_checkpoint.restore_full_state` call, and the restored step. Byte budget applies per inventory pass, so up to twice that budget is read plus the actual restore. Caller supplies trusted template and expected metadata and must arrange collective execution for multi-host Orbax. No automatic registration, promotion or submission. CPU tests mock the restore boundary; real JAX/Orbax and distributed restore remain required acceptance tests. Receipt is not independent evaluator approval or numerical finiteness evidence. GCS staging remains unsupported.
 
-```bash
-python3 -m services.training.evolution_cli register studio.db records.json snapshots.json
-python3 -m services.training.evolution_cli approve studio.db protocol.json request.json report.json APPROVED_REPORT_SHA256
-python3 -m services.training.evolution_cli rank-stored studio.db protocol.json receipts.json snapshots.json
-python3 -m services.training.evolution_cli history studio.db RANKING_SHA256
-```
+## Phase 4.2c — numerical inspection
+`evolution_numeric.inspect_tensors` validates exact names, shapes, dtypes and element counts against a trusted schema, with a total element budget. It records NaN, Inf, zeros and finite extrema per tensor; no sampling. `inspect_restored_state` uses JAX tree paths for parameters, optimizer state and step, rejects non-fully-addressable arrays and copies bounded arrays to host. The scalar scan is a reference implementation, not optimized for billion-parameter models; integer extrema are approximate after float conversion. CPU tests exercise the array contract with synthetic fixtures, not real JAX. The receipt is not yet bound to an independently approved evaluation report or restore receipt; caller must not treat it as promotion authorization. Distributed reductions, real runtime tests and optimized chunked scanning remain gates.
 
-receipts.json is an explicit array of previously returned receipt IDs. Select
-at most one approved evaluation per checkpoint for a ranking; repeated
-evaluations are retained and cannot overwrite older evidence. Each ranking
-stores the exact checkpoint set, selected receipts, protocol digest and
-derived projection under its canonical content hash. Ranking never promotes
-a checkpoint and historical rankings are not recomputed against new results.
-The database must be protected by the same OS permissions as Studio.
+## Phase 4.2d — strict runtime selection
+Use `evolution_evidence.runtime_selection` for full-state runtime candidates. An independently supplied allowlist pins the canonical SHA-256 of the entire request/report/restore/numeric bundle. Receipt artifact, restored step, tensor schema digest and numerical counts/gates must agree with the checkpoint and report. This is content binding, not a digital signature or proof of execution; the approving operator must verify provenance and the actual evaluator. Legacy `evolution.selection` and CLI remain metadata-only previews and must not be used for runtime promotion. Weight-only/adapter evidence, trusted approval storage, CLI/UI routing and real distributed execution remain pending. No automatic promotion or remote dispatch.
 
-Catalog membership does not prove that the bytes still exist or are intact.
-The approved report digest must be independently sourced by a trusted
-operator; the CLI does not authenticate the reviewer or scheduler. Imports
-require prior registry_reader validation; the CLI does not fetch manifests.
-No private publication, automatic evaluation dispatch, TPU allocation,
-actual tensor verification or UI wiring is enabled in phase 4b. Those
-remain separate acceptance gates. The 2,000-record lineage limit still applies.
+## Phase 4.3a — local persistent registry
+Instantiate `EvolutionRegistry` with the existing configured Studio SQLite path after ArtifactCatalog initialization. `register(record, snapshot)` accepts already validated registry snapshots (use registry_reader first) and requires a catalogued artifact; it checks complete ancestry in an immediate transaction and returns `(id, created)`. `plan` stores deterministic requests and protocol, with idempotent replay. `inventory` exports descriptors and snapshots for ranking. No physical proof, dispatch, polling, automatic observation ingestion, private publication or approval persistence is implied. The current lineage batch limit of 2000 applies to the whole journal; incremental scaling is a later gate. Do not initialize a separate database.
 
-## Phase 4c.1 — physical weight verification
+## Phase 4.3b — observation reconciliation
+`evolution_ingest.reconcile` processes one already validated v2 monitor snapshot and trusted descriptors keyed by (attempt, step). Metadata markers without descriptors remain pending. A later snapshot of the same logical checkpoint preserves its original identity; changed descriptors fail closed. Optional evaluation settings persist idempotent plans, never dispatch. Parent descriptors must already be registered or precede children in the batch. Each registration and plan is independently committed; retry after partial failure is supported, not batch atomicity. Invoke serially per Studio database; concurrent reconciliation may require retry. Actual monitor hook, descriptor generation on the physical owner and private registry synchronization remain integration gates. No discovery from untrusted paths or fabricated tensor identities.
 
-The explicit verified ranking mode reuses catalog locators for locally mounted
-single-file SafeTensors floating weights (F16, BF16, F32, F64). It streams bytes
-in bounded chunks, verifies exact SHA-256 and catalog size, checks header
-bounds, contiguous offsets, shape/dtype schema hash, scalar parameter count
-and each floating-point exponent for NaN/Inf. The tensor schema identity for
-this format is the Evolution canonical digest of a mapping from tensor name to
-{"dtype": dtype, "shape": dimensions}; parameter count is the sum of tensor
-element counts. No pickle loading, model allocation, or remote transfer.
-The final path must not be a symlink; parent directories and catalog contents
-are trusted operator configuration. The artifact should be immutable while
-being evaluated. Verification checks file metadata before and after the read;
-it is an observation at inspection time, not an indefinite integrity guarantee.
+## Phase 4.3c — evidence journal
+`EvidenceJournal` uses the existing Studio SQLite path. `receive` checks a registered request and structural bundle validity, without approval. `decide` appends an attributed approve/revoke event; `approved` revalidates active bundles and returns them keyed by content digest. `history` retains decisions across restarts. Only a trusted operator may invoke `decide`; actor text is not authentication. SQLite file access must be restricted; the append-only API is not a tamper-proof ledger against database administrators. Multiple approved evaluations for one checkpoint may coexist; explicit protocol/run selection before ranking is required. No automatic promotion, remote dispatch, or private publication. UI/CLI authorization and ranking integration remain pending.
 
-```bash
-python3 -m services.training.evolution_cli rank-verified studio.db protocol.json receipts.json snapshots.json
-```
+## Phase 4.3d — reviewed private export
+`export_evolution` builds a bounded deterministic summary per experiment from a consistent SQLite read transaction. Includes descriptors, evaluation scores/gates, bundle digests and approval/revocation sequence; excludes raw tensors, tensor names, scheduler IDs, operator names and free-text reasons. Cross-experiment parent IDs are references, not exported ancestor closure. `publish_evolution` recomputes the reviewed digest and uses existing GitHubRegistry destination verification, policy, content readback and create-only transport. Default is read-only reconciliation; creation requires explicit allow_create=True. Summaries are not full evidence bundles or remote approval authority; revocations require a new reviewed export. No actual private publication, durable outbox integration or automatic sync is performed in this phase. Existing SyncOutbox remains snapshot-only; extend its typed dispatch before enabling automated evolution publication. CI uses mocked transport, not real credentials.
 
-The version 2 ranking stores exact verification records and blocked reasons
-alongside its projection. A blocked artifact cannot contribute to champions,
-Pareto or composition candidates even when the evaluator previously asserted
-integrity and finiteness. Earlier version 1 rankings remain historical metadata
-projections and are not verified or promotion authorizations. Physical reads
-occur outside the SQLite write transaction; a changed descriptor set requires
-retry. The CLI remains operator-only.
+## Phase 4.3e.1 — operator CLI
+`python -m services.training.evolution_cli rank-registered STUDIO_DB PROTOCOL.json SELECTED.json` ranks the explicitly selected checkpoint-ID to bundle-digest mapping against active local journal approvals. Revoked or unapproved bundles fail closed; checkpoint and protocol identities must agree. Empty mapping selects no evidence. Legacy `rank` remains metadata preview only. This command is a local trusted-operator operation, not a promotion transaction: a later revocation invalidates the ranking for subsequent use; recheck before any composition or promotion. Registry and approval reads are separate snapshots, so concurrent writes require revalidation. Controller endpoints, authenticated operator UI, monitor hook and durable publication queue remain pending.
 
-This phase intentionally rejects full-state Orbax directories, sharded
-SafeTensors, adapter files and remote GCS objects rather than interpreting
-them as verified single-file weights. The existing JAX restore implementation
-must be used for a future full-state verification adapter. No independent
-scheduler receipt authentication or real benchmark run is delivered here.
+## Phase 4.3e.2 — authenticated controller projections
+The production app factory injects `EvolutionView(store.path)` into the existing
+FastAPI application after canonical SQLite initialization. No additional process,
+database, token or heavyweight model dependency is required. Existing callers
+that do not inject the view receive HTTP 409 for these routes. The existing
+single-operator Bearer authentication covers both routes, including offline use.
 
-## Phase 4c.2a — native full-state worker contract
+| Route | Local contract |
+|---|---|
+| GET /evolution/checkpoints?limit=50&offset=0 | Versioned page (1–100 rows), identity, declared purpose, descriptor, roots and active approved bundle digest/protocol/target summaries. No raw snapshots, private artifact paths, actor text or scheduler receipts. |
+| POST /evolution/rank | Body: exactly `protocol` (existing versioned protocol object) and `selected_bundles` (checkpoint SHA-256 to active bundle SHA-256 mapping). Up to 100 explicit selections. Response wraps strict ranking, including profiles, champions, Pareto, rejected, unevaluated and candidate pairs. |
 
-The native verifier runs only on a trusted, explicitly configured Python
-worker with JAX and Orbax available. It uses the existing
-`training.hpc.jax_checkpoint.restore_full_state` (not a second restorer),
-a caller-supplied training state template, and independently established
-expected training metadata (including the dataset manifest hash). The
-catalog identifier for an Orbax directory is the canonical Evolution digest
-of the complete relative regular-file inventory mapping paths to
-`{size_bytes, sha256}`; size is the sum of all file lengths. Symlinks and
-special entries fail closed. Use a protected, immutable checkpoint directory.
-The worker recomputes identity across restoration; this does not defend
-against a malicious local administrator who changes and reverts data between
-reads.
+An empty explicit mapping ranks no evidence. The view reuses the strict
+registered ranking entry point and validates selection IDs and protocol; request
+bodies cannot supply a database path, raw evidence, approval allowlists or
+promotion flags. Authentication failure returns 401; invalid pagination,
+protocol or selection returns 422; unavailable view returns 409 and database
+failures return a redacted 503. Both successful responses explicitly deny
+submission and promotion authorization. No approval/revoke/dispatch endpoints are
+added, no remote calls are needed and no journal decisions are changed.
+Reads across registry and approval journals are not a transactional promotion
+snapshot: refresh and revalidate before any later action. Current lineage
+capacity is 2000 records; the 100 selected-bundle HTTP cap bounds candidate
+generation but does not enable chunked global Pareto ranking. Use the existing
+trusted CLI for larger offline research batches.
 
-The native parameter schema uses JAX tree path strings mapped to shape and
-dtype. It verifies the complete restored parameter and optimizer tree shape,
-dtype and structure against the trusted template, checks parameter count
-and schema identity, all restored numeric leaves for finite values, and
-the restored scalar integer step against the checkpoint descriptor. The
-optimizer schema and expected metadata digest are recorded in the proof.
-Single-process and fully addressable arrays only: multi-process restoration
-requires a collective verification protocol not provided here.
+Controller contract tests exercise real FastAPI routing and SQLite with the
+production factory and simulated/no remote transport. The existing CPU workflow
+installs the existing controller requirements (binary wheels only) in an isolated
+CPython 3.12 venv from the hosted runner, then runs the
+controller tests and targeted mutations. No marketplace actions or private
+credentials are used. Real HPC/TPU evidence, monitor ingestion, Phoenix
+integration and transactional promotion remain outstanding.
 
-To opt in from the trusted training worker, call the existing
-`EvolutionStore.rank(spec, receipts, snapshots, verify_files=True,
-native_contexts={checkpoint_id: (template, expected_metadata)})`.
-The template is a live state object built by the approved training code, not
-deserialized from a JSON input or dynamically imported via the CLI. Without
-that context, native weights remain blocked. The public CLI deliberately
-does not construct templates or execute an arbitrary model factory.
+## Phase 4.3e.3 — checkpoint monitor and reviewed metadata intake
 
-This phase's CPU tests double the native runtime and verify the adapter
-contract, not an actual Orbax restore. Acceptance still requires a genuine
-save/restore on an allocated worker and independent SLURM/TPU accounting.
-No submit, scheduler receipt authentication, or multi-host execution is
-enabled here.
+The existing authenticated `GET /experiments/{id}/checkpoints` now optionally
+reconciles the exact marker inventory already fetched by that route with the
+existing Studio SQLite database. This local observation side effect follows the
+existing status-observation pattern; it makes no additional provider reads,
+submissions, reservations, approvals, publications or model loads. A disabled
+monitor leaves the previous response unchanged. A failed monitor is isolated
+from the legacy inventory response (`status: rejected` or `unavailable`).
+This is a hook on checkpoint consultation, **not an autonomous background
+poller**: the current Phoenix client requests checkpoints through its existing
+inspection action; periodic checkpoint polling and UI projection are subsequent
+integration steps.
 
-## Phase 4c.2b — independent SLURM accounting gate
+The server-side profile opts in with `"evolution_monitor": {}` (registration,
+no evaluation plans). Optional deterministic planning uses the existing
+protocol and request contract. The evaluation mapping has exactly four keys: `spec` (the existing validated
+protocol JSON object, not a path or string), `target` (e.g. `marenostrum5`),
+`max_minutes` (e.g. 10), and `devices` (e.g. 4). Both permitted planning targets are metadata-only;
+no TPU or MN5 allocation is authorized.
 
-A trusted evaluation dispatcher/operator must first establish a reviewed
-submission record and explicitly bind its digest and numeric scheduler ID
-to a validated evaluation request. The job must be named
-`capibara-eval-` followed by the full request SHA-256. A normal training job
-name is not accepted. The binding is immutable and scoped to the configured
-MareNostrum cluster; a scheduler ID cannot be rebound to a different request.
-The digest of the reviewed dispatch is an operator trust input, not a
-cryptographic signature or proof of scheduler allocation.
+Only an operator with trusted local filesystem/database access can stage a
+reviewed descriptor through the existing offline CLI:
 
 ```bash
-python3 -m services.training.evolution_cli bind-job studio.db protocol.json request.json JOB_ID REVIEWED_DISPATCH_SHA256
+python -m services.training.evolution_cli stage-descriptor STUDIO_DB DESCRIPTOR.json
 ```
 
-After independent report approval, the authorized controller calls
-`EvolutionStore.attest_slurm(receipt_id, transport)` with its existing
-configured SSH transport. This is intentionally not exposed to the public
-CI or CLI: no connection parameters are taken from the report. The query
-is read-only sacct with JobIDRaw, full JobName, State and ExitCode. One exact
-matching row is required, with the expected request-derived name,
-COMPLETED and 0:0. Empty, ambiguous, failed or mismatched results fail
-closed. No database write lock spans the remote query. The observation
-is timestamped and binds the reviewed dispatch, receipt and report digest.
-One job may attest at most one report. This does not establish that the job
-actually used particular tensors or benchmark code beyond the operator's
-reviewed dispatch and independently approved report; that requires future
-worker provenance and report authentication. The SSH transport must belong
-to the configured cluster, and scheduler ID reuse across clusters is not
-supported in one database.
+Use the canonical Studio DB configured in the profile. Descriptor fields are
+those of the existing checkpoint contract **except snapshot**; the monitor
+supplies the actual validated snapshot hash. The artifact digest must already be
+catalogued (canonical owner/locator remains ArtifactCatalog), and the designated
+attempt must have a confirmed scheduler receipt. The source of descriptor
+metadata is the trusted operator/physical owner; no automatic digest, purpose,
+tensor schema, architecture or parent inference from a filename or marker.
+Staging is content-idempotent by observation and immutable on conflict; there is
+no HTTP staging or approval endpoint. Corrections to conflicting staged metadata
+require a separately reviewed migration. The inbox retains the reviewed
+descriptor in the same SQLite database, not weights or artifact locations.
+
+At observation time the monitor reuses the v2 export validator and
+`evolution_ingest.reconcile`. A checkpoint with no reviewed descriptor or no
+managed runtime v1.1 evidence remains pending with a reason. The actual
+runtime's dataset, tokenizer, source and model-config digests must match; a
+missing source revision or a non-clean source worktree remains pending.
+Previously registered descriptors are replayable; later valid snapshots
+preserve the first immutable checkpoint identity and deterministic request IDs.
+For a recovered attempt, each monitored full-state descriptor must explicitly
+resume from the registered full-state checkpoint at the exact recorded parent
+attempt and recovery step. Missing registered parents remain pending; conflicting
+lineage is rejected. Other recovery schemes remain unsupported by the monitor.
+
+`POST /experiments/{id}/evolution/reconcile` explicitly backfills the existing
+bounded v2 snapshot across confirmed attempts, respecting the online policy.
+It accepts no descriptor, database path, protocol override or approval data
+from the request. Unavailable checkpoint inventories are distinguished from
+empty inventories. The legacy registry-export endpoint and canonical envelope
+are unchanged. Both monitor routes return registration, replay, pending and
+request IDs and prohibit submission/promotion. This is not physical integrity
+or execution evidence.
+
+The monitor serializes local reconciliation within one controller instance;
+registration and request writes are separately idempotent transactions.
+Retry after partial failure; multi-process writers and transactional promotion
+remain future gates. Existing limits (100 observed markers per attempt, 2000
+registered descriptors) remain applicable. Actual descriptor generation at the
+physical owner, automated runtime ingestion, periodic polling, private
+publication, real HPC/TPU evaluation and Phoenix visualization remain pending.
+CPU validation uses real HTTP routing/SQLite and simulated provider, including
+production factory wiring; no real accelerator, private registry or credentials.
+
+## Phase 4.3e.4 — Phoenix LiveView operator projection
+
+Training Studio's existing authenticated dashboard now includes an Evolution
+Engine panel. It uses the existing server-side Bearer API client and single
+asynchronous request slot (epoch checks prevent stale experiment responses).
+The local inventory is paged in 50-row slices. The API returns canonical
+protocol objects only for active approved bundle references visible on that
+page, from the same evidence-journal read. No raw evaluator receipts or
+attribution are exposed. A user explicitly selects at most one approved bundle
+per checkpoint and one common protocol per comparison; refreshing or changing
+the page clears selections/results. The HTTP service revalidates approvals and
+protocols before returning a rank. The UI displays CQS and metric profiles,
+category champions, Pareto IDs, rejected/unevaluated data and compatible
+metadata-only composition candidates grouped by the controller's cohorts. It
+does not recalculate ranks or authorize promotion.
+
+The existing opt-in monitor timer runs at 15-second ticks, alternating three
+metric requests and one checkpoint inventory request (approximately one
+checkpoint consultation per minute when idle and connected). It skips busy
+ticks, requires enabled connectivity and a confirmed job, stops on selection
+or connection changes and uses the existing checkpoint route; no additional
+remote polling process is created. The corresponding Evolution reconciliation
+summary (including pending reasons) is displayed in the selected experiment.
+An explicit historical reconciliation button uses the existing backfill API.
+Background monitoring after LiveView disconnect, automatic descriptor creation,
+actual evaluator execution and private registry publication are not enabled.
+
+The Phoenix test workflow now runs on the experimental runtime branch and uses
+the public Elixir 1.17.3/OTP 27 runtime image, direct exact-commit git fetch and
+CPU-only dependencies, avoiding marketplace actions. Its synthetic Evolution
+HTTP fixture stages catalogued descriptors to real SQLite, ingests simulated
+runtime observations, records two synthetic approved bundles, and exercises
+the real API through LiveView. The pure state mutation runner tests selection,
+protocol isolation, response scope, authorization flags and polling cadence.
+The runtime image is version-tagged, not digest-pinned; reproducible dependency
+locking and real accelerator validation remain separate deployment gates.
+
+## Phase 4.4a — delegated evaluation authorization and reservation
+
+This phase establishes the trusted local dispatch boundary. It does **not**
+install or enable an actual MN5 evaluator or allocate a Cloud TPU. The existing
+MareNostrum provider submits training/recovery jobs only. Google TPU preflight
+still reports allocation readiness separately from runtime readiness and has
+dispatch disabled. Neither is silently repurposed as an evaluator.
+
+`EvaluationDispatch` composes the existing SQLite EvolutionRegistry,
+ArtifactCatalog, Connectivity, ExperimentRegistry, compute router,
+ClusterConfig and TPUProfile. Its adapter protocol deliberately separates
+read-only `inspect(plan)` and one-shot `submit(plan)`. No new HTTP endpoint,
+daemon, GitHub secret, credential, accelerator dependency or automatic
+scheduler call is installed. A deployment must inject a **trusted**
+target-specific EvaluationAdapter; an unconfigured target fails closed.
+
+1. `preview(request_id)` revalidates the stored checkpoint, snapshot, canonical
+   request and protocol identities. Phase 4.4a permits only full-state
+   checkpoints with nonempty catalogued physical artifacts. GPFS is required
+   for MN5 and GCS for TPU; no implicit copying, fallback or ownership change.
+   MN5 uses the existing four-GPUs-per-node policy and allocation limits. TPU
+   must match the explicitly configured full device count. The immutable
+   plan is canonical JSON with exact artifact locator, checkpoint identity,
+   request, protocol and deployment profile digest. It is internal,
+   not an API projection or authorization token.
+2. The adapter's read-only inspect must independently verify actual staged
+   artifact, benchmark, evaluator, runtime/hardware and allocation identities
+   before returning a capability bound to the exact plan digest. The existing
+   router verifies `Task.LARGE_EVAL` for the protocol's benchmark digest and
+   the explicitly selected target. A matching digest is not a cryptographic
+   attestation by itself: the adapter is trusted deployment code. Preview
+   requires enabled connectivity and never reserves or submits.
+3. `dispatch(request_id, expected_plan_digest, actor=..., reason=...)`
+   requires an explicit reviewed digest and operator attribution. It repeats
+   preflight, compares the full plan, then revalidates the local plan and
+   connectivity in a single BEGIN IMMEDIATE transaction. A request can be
+   claimed only once; an existing evidence bundle or unresolved same-target
+   claim prevents re-execution. A new protocol/request identity is necessary
+   for a new independent evaluation.
+4. The durable `evolution_execution_claims` row records the plan, requested
+   accelerator-minutes, actor, reason, timestamps and SUBMITTING state **before**
+   invoking submit. MN5 reservations are included in the existing training and
+   recovery cumulative GPU budget, so neither training nor evaluation can
+   double-spend it. BudgetView reports the evaluation share separately;
+   its total includes both. TPU chip-minutes have a separate cumulative
+   ceiling (the full configured device count multiplied by minutes).
+   Reservations are conservative commitments, not measured consumption.
+5. The trusted adapter returns a target-matching JobRef; MN5 requires a numeric
+   SLURM job ID and cannot reuse a training/recovery receipt. A receipt is
+   recorded as SUBMITTED, never COMPLETED. Uncertain transport or receipt
+   persistence leaves SUBMITTING and the full reservation; no retry or release
+   is implemented until explicit reconciliation is designed. Local status only
+   projects the reservation and acknowledgement, not actual scheduler health.
+6. EvidenceJournal still requires independent operator approval. If a
+   request has a dispatch record, receiving, approving or re-reading its
+   bundle requires a confirmed receipt with the exact report job ID and
+   target. Existing pre-dispatch manually reviewed evidence retains its
+   previous semantics. The receipt is not proof of completion or verified
+   accuracy, and the engine never approves or promotes from dispatch alone.
+
+The CPU workflow runs dispatch unit tests and targeted safety mutations with
+injected fake adapters and real SQLite (including concurrent claims, shared
+budget, offline policy, TPU isolation, uncertainty and evidence binding).
+It requires no private runner, Marketplace action or scheduler credentials.
+Next gates: a real read-only MN5 evaluator preflight and deterministic runner,
+scheduler reconciliation/completion and bounded result retrieval, actual
+independent benchmark/restore evidence, followed by a TPU-specific runner
+and hardware verification. No production dispatch until these gates pass.
+
+### Cross-branch compatibility gate
+
+The current main branch independently contains an advisory EvaluationQueue,
+EvolutionStore external job bindings (`evolution_dispatches`) and scheduler
+accounting observations. They are complementary, not a submission adapter.
+Do not recreate that queue or scheduler attestation here. This branch stores
+only pre-submission claims in the distinct `evolution_execution_claims` table.
+The runtime registry checkpoint schema includes a snapshot column not present
+in main's EvolutionStore schema. Dispatch initialization rejects an incompatible
+registry before creating any journal; existing external binding rows block
+dispatch until their commitments are reconciled. A reviewed migration and
+API/CLI/schema reconciliation (including benchmark manifest dataset
+capabilities, queue cancellation and scheduler accounting) is required before
+consolidation. No automatic import, budget release, or merge into main.
+
+## Phase 4.4b — canonical queue and reviewed offline migration
+
+Audit pinned to main commit `27c491bf3da22ea8aeeec808cd1b77a82c20e1d5`
+and runtime commit `dc93b68fe8c8c6bbfc31a4a7450def843267ed90`.
+Both branches implement the same immutable checkpoint/protocol/request IDs
+(their pure `evolution.py` files are identical). Main adds a v1 EvolutionStore
+without the snapshot column, metadata reports/ranking history, advisory queue,
+external scheduler bindings and observations. Runtime already has the
+canonical snapshot-backed registry, independent physical evidence bundles,
+approval/revocation, monitor, live API and shared execution reservations.
+
+The advisory `EvaluationQueue` (main's validation, purpose-overlap
+recommendation, priority and batch planning) is ported onto the runtime
+registry. It uses the same queue table/payload and inserts the deterministic
+request in the same SQLite transaction. Existing runtime requests have to
+be explicitly queued with a benchmark manifest before dispatch; automated
+monitor planning is not authorization. The manifest's category-to-dataset
+digests must match the protocol's benchmark identity. Preflight requires
+`Task.LARGE_EVAL` capability for **each** manifest dataset, not just the
+manifest hash. Cancellation before reservation is permanent; cancellation
+and a dispatch claim use the same local transaction boundary. Queue status
+distinguishes local SUBMITTING/SUBMITTED, legacy binding/evidence, and
+unapproved evidence. Preview remains advisory and uses the existing shared
+budget, blocks unresolved external bindings or uncertain evaluation claims,
+and leaves TPU evaluation planning disabled. Dispatch remains local,
+explicit, adapter-injected and disabled in production by default.
+
+Main's `evolution_scheduler.py` is reused unchanged: the MN5 plan includes
+its canonical request-derived Slurm job name and validates the numeric
+receipt. The same scheduler parser validates historical observations during
+migration. No second scheduler parser/store is implemented. Live accounting
+observation for runtime claims and completion-required evidence approval
+remain a subsequent gate: SUBMITTED is not scheduler completion.
+
+### Offline migration (no in-place upgrade)
+
+Stop the old controller and keep an independently backed-up source database.
+Supply the exact canonical v2 snapshots previously obtained from the registry,
+as a JSON object mapping snapshot digest to manifest. Preview strictly
+validates the v1 schema, artifact catalog links, snapshot contents, DAG,
+request IDs, queue manifests, historical report hashes, binding IDs,
+scheduler observations and ranking hashes. A SQLite consistent backup
+includes committed WAL data; the review digest includes a logical dump of the
+**whole** source, so any logical source change invalidates confirmation.
 
 ```bash
-python3 -m services.training.evolution_cli rank-attested studio.db protocol.json receipts.json snapshots.json
+python -m services.training.evolution_cli migration-preview legacy.db snapshots.json
+python -m services.training.evolution_cli migration-copy legacy.db runtime-copy.db snapshots.json --reviewed-digest REVIEW_SHA256
 ```
 
-Version 3 rankings require both physical verification (as of the inspection)
-and a recorded scheduler observation, and preserve the separate block
-reasons. Version 1 metadata and version 2 physical-only rankings remain
-available but are **not** scheduler-attested. Native templates continue to
-be supplied only by trusted workers through the Python API.
+The source is opened in read-only mode; the copy is created in a private
+temporary directory, migrated transactionally and linked atomically to a
+**new** output filename without overwriting existing files. It retains all
+training reservations, catalog entries and historical tables, adds the exact
+snapshot column and canonical request records, marks the legacy schema v2
+(to reject old writers), and resets connectivity to offline. No legacy
+report, ranking or accounting record becomes an approved runtime bundle;
+a legacy evidence request cannot be rerun under the same identity.
+External evaluation binding rows remain intact and block evaluation,
+training and recovery reservations until resource reconciliation; the
+budget projection displays unknown remaining capacity. Do not start a new
+controller against the copy until old controllers/workers are stopped and
+all historical/in-flight jobs and deployment settings are independently
+reconciled. The destination contains sensitive local metadata just as the
+source does; keep it private. No weights, external services or credentials
+are transferred by this operation.
 
-Google TPU allocation preflight is still not an execution receipt and
-`bind-job` rejects TPU requests. Actual provider dispatch, device usage
-reconciliation, remote authentication and live scheduler acceptance remain
-pending. No accelerator allocation, job dispatch, or promotion is enabled.
-
-## Phase 5a — advisory scientific evaluation queue
-
-EvaluationQueue adds a single metadata table to the existing Studio DB and
-reuses EvolutionStore's transaction boundary and checkpoint identities.
-A benchmark manifest is `{"version":1,"datasets":{category:dataset_sha256}}`.
-The categories must exactly match the versioned protocol's objectives and
-the canonical digest of the manifest must match the protocol's benchmark
-hash. This pins identity, not dataset quality or license; reviewed benchmark
-assets and staging evidence remain prerequisites. The recommendation function
-sorts reviewed suites by declared expert-purpose overlap, not by estimated
-accuracy. The operator chooses the protocol and priority (integer 0–100).
-Identical requests are idempotent and conflicting metadata is rejected.
-
+Local queue operations (no network):
 ```bash
-python3 -m services.training.evolution_cli queue-add studio.db protocol.json request.json manifest.json 50
-python3 -m services.training.evolution_cli queue-list studio.db
-python3 -m services.training.evolution_cli queue-cancel studio.db REQUEST_SHA256
+python -m services.training.evolution_cli queue-add runtime-copy.db protocol.json request.json manifest.json 50
+python -m services.training.evolution_cli queue-list runtime-copy.db
+python -m services.training.evolution_cli queue-cancel runtime-copy.db REQUEST_SHA256
 ```
 
-The Python controller invokes `EvaluationQueue(store).plan(capabilities,
-mn5_budget_view=existing_budget_view)`. It reuses Task.LARGE_EVAL and the
-existing compute_router for every staged dataset, and BudgetView.snapshot
-for the existing training budget. The advisory batch sorts by operator priority,
-category overlap, least accelerator-minutes and immutable request ID. It
-checks profile device geometry, node/walltime limits and subtracts each
-plannable item's estimate from the *in-memory forecast* only. Unknown budgets,
-legacy reservation gaps, already-over-budget observations, and any existing
-unreconciled evaluation dispatch block planning; external evaluation jobs
-are not yet included in the unified reservation journal. The budget view
-can change after inspection; no planning result allocates, reserves, refunds
-or authorizes anything. The planner is intentionally controller-only rather
-than accepting caller-supplied "available budget" via the CLI.
+The remaining independent main changes (`EvolutionStore`, historical
+ranking CLI, integrity/Orbax verification and source-snapshot fix) are not
+blindly duplicated or merged. Historical metadata is preserved without
+claiming equivalence to runtime restore/numeric evidence. A subsequent
+branch reconciliation must map the remaining main functions to the
+runtime integrity/restore modules and connect the scheduler observation
+to the confirmed runtime claim. Main is not modified, no migration is
+run on a real Studio database and no real HPC/TPU job is dispatched.
 
-Google TPU requests can be queued and retain estimated chip-minutes, but are
-always blocked for execution planning pending the real provider adapter.
-No implicit target fallback. Local cancellation is permanent for the exact
-request and is prohibited once its external job is bound. Queue state is
-derived from the existing evaluation dispatch and accounting evidence, so
-there is no separate training state machine. ACCOUNTING_RECORDED describes
-the scheduler observation, not scientific success or promotion.
+## Phase 4.4c — terminal execution reconciliation (offline validation)
 
-Future work: shared reservation and dispatch lifecycle for LARGE_EVAL, live
-benchmark worker, reconciliation of external dispatches against actual device
-usage, failure/retry policy, and Training Studio UI. Current queue tests use
-the actual pure compute router with synthetic budget/capability snapshots.
+The managed runtime now separates scheduler acknowledgement, terminal accounting,
+scientific evidence intake and independent approval. An operator must use an
+explicitly configured, trusted MN5 transport (same cluster as the reviewed
+deployment) and a scheduler ID obtained independently. The journal queries
+one exact allocation row via read-only `sacct -X`, checking the full request
+digest in the job name, job ID, terminal state, exit status, elapsed seconds
+and aggregate allocated GPUs. Missing/ambiguous/live accounting does not
+write anything. The older main accounting receipt format remains unchanged.
+
+Trusted controller Python interface (not an HTTP endpoint):
+```python
+from services.training.evolution_execution import ExecutionJournal
+
+# transport: existing trusted MN5 SSH transport, with correct deployment
+# connectivity permission explicitly enabled; never evaluator/user report data.
+journal = ExecutionJournal(runtime_db, transport)
+proof = journal.reconcile(request_digest, scheduler_job_id,
+                          actor=operator_identity, reason="Reviewed terminal accounting")
+# Local read of the verified observation (no scheduler call).
+observation = journal.status(request_digest)
+```
+
+A lost submit acknowledgement remains reserved and cannot be retried. After
+the original submit operation has finished, explicit reconciliation may attach
+a terminal job with the exact request name, provided it belongs to no training,
+recovery or other evaluation. The receipt and proof are stored in the same
+SQLite transaction, with identity and connectivity checked again after the
+scheduler read. Repeated identical terminal observations are idempotent;
+conflicting observations fail closed, never replace history. A failed
+allocation is recorded but cannot be approved. No auto-retry, cancellation,
+reservation refund, scheduler search or automatic promotion is introduced.
+
+GPU allocation seconds are elapsed seconds times allocated GPUs, **not**
+utilization, energy consumption, monetary billing or complete training
+consumption. BudgetView exposes observed evaluation jobs, GPU seconds and
+excess GPU minutes separately. Its cumulative charged budget includes the
+full original reservation plus any observed excess (rounded up in minutes).
+The compatible reserved_gpu_minutes field remains the conservative charge;
+original_reserved_gpu_minutes and charged_gpu_minutes distinguish the two.
+Shorter jobs never release reservations. Missing observation is not zero
+consumption. The job must be COMPLETED with 0:0, the requested device count
+and positive elapsed time within the reviewed maximum to qualify for review.
+
+An acknowledged evaluator bundle can be received before accounting arrives,
+but the controller will not approve or rank a managed bundle without matching
+eligible completion. Previously approved managed bundles without a proof
+fail closed during ranking; explicit revocation is still available.
+Manual/legacy bundles with no managed claim retain their pre-existing contract
+and are not represented as scheduler-attested. TPU allocation is not a
+terminal execution proof; managed TPU promotion remains disabled.
+
+No production adapter is configured by this phase. The new journal is a
+trusted local Python boundary; no unauthenticated API, live UI control or
+remote benchmark was added. Actual SLURM output on MN5 and multi-host TPU
+execution must be verified with access restored. Historical external bindings
+still require reviewed reconciliation; the draft branch remains separate from
+main pending the conflict review. Future work: bind staging/evaluator runtime
+identity to deployment-controlled transports, expose read-only operator status
+through the existing controller and UI, and validate a real small HPC job
+before enabling any real evaluation or checkpoint composition.

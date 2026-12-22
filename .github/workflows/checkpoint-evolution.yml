@@ -3,14 +3,114 @@ on:
   pull_request:
     paths:
       - 'services/training/evolution*.py'
+      - 'services/training/connectivity.py'
+      - 'services/training/budget_view.py'
+      - 'training/hpc/experiment_registry.py'
+      - 'training/hpc/compute_router.py'
+      - 'training/hpc/compute_provider.py'
+      - 'training/hpc/cluster_config.py'
+      - 'training/hpc/providers/google_tpu.py'
+      - 'training/hpc/remote/slurm_client.py'
+      - 'tests/evolution_execution/**'
+      - 'scripts/evolution_execution_mutations.py'
+      - 'training/hpc/accounting.py'
+      - 'tests/evolution_dispatch/**'
+      - 'scripts/evolution_dispatch_mutations.py'
+      - 'tests/evolution_consolidation/**'
+      - 'scripts/evolution_consolidation_mutations.py'
+      - 'services/training/api.py'
+      - 'services/training/app.py'
+      - 'services/training/authentication.py'
+      - 'services/training/local_database.py'
+      - 'requirements-training-api.txt'
+      - 'tests/evolution_api/**'
+      - 'services/training/registry_export_v2.py'
+      - 'services/training/registry_versions.py'
+      - 'services/training/runtime_schema.py'
+      - 'services/training/runtime_evidence.py'
+      - 'services/training/experiment_service.py'
+      - 'tests/evolution_monitor/**'
+      - 'scripts/evolution_monitor_mutations.py'
+      - 'scripts/evolution_api_mutations.py'
+      - 'services/training/checkpoint_integrity.py'
+      - 'services/training/artifact_catalog.py'
+      - 'tests/checkpoint_integrity/**'
+      - 'tests/checkpoint_restore/**'
+      - 'tests/checkpoint_numeric/**'
+      - 'scripts/checkpoint_numeric_mutations.py'
+      - 'scripts/checkpoint_restore_mutations.py'
+      - 'training/hpc/jax_checkpoint.py'
+      - 'scripts/checkpoint_integrity_mutations.py'
       - 'tests/evolution/**'
+      - 'tests/evolution_evidence/**'
+      - 'tests/evolution_registry/**'
+      - 'tests/evolution_ingest/**'
+      - 'tests/evolution_journal/**'
+      - 'tests/evolution_export/**'
+      - 'tests/evolution_cli/**'
+      - 'scripts/evolution_cli_mutations.py'
+      - 'scripts/evolution_export_mutations.py'
+      - 'scripts/evolution_journal_mutations.py'
+      - 'scripts/evolution_ingest_mutations.py'
+      - 'scripts/evolution_registry_mutations.py'
+      - 'scripts/evolution_evidence_mutations.py'
       - 'scripts/evolution_mutations.py'
       - '.github/workflows/checkpoint-evolution.yml'
   push:
-    branches: [main, feat/checkpoint-evolution-engine]
+    branches: [main, feat/checkpoint-evolution-engine, feat/checkpoint-evolution-runtime]
     paths:
       - 'services/training/evolution*.py'
+      - 'services/training/connectivity.py'
+      - 'services/training/budget_view.py'
+      - 'training/hpc/experiment_registry.py'
+      - 'training/hpc/compute_router.py'
+      - 'training/hpc/compute_provider.py'
+      - 'training/hpc/cluster_config.py'
+      - 'training/hpc/providers/google_tpu.py'
+      - 'training/hpc/remote/slurm_client.py'
+      - 'tests/evolution_execution/**'
+      - 'scripts/evolution_execution_mutations.py'
+      - 'training/hpc/accounting.py'
+      - 'tests/evolution_dispatch/**'
+      - 'scripts/evolution_dispatch_mutations.py'
+      - 'tests/evolution_consolidation/**'
+      - 'scripts/evolution_consolidation_mutations.py'
+      - 'services/training/api.py'
+      - 'services/training/app.py'
+      - 'services/training/authentication.py'
+      - 'services/training/local_database.py'
+      - 'requirements-training-api.txt'
+      - 'tests/evolution_api/**'
+      - 'services/training/registry_export_v2.py'
+      - 'services/training/registry_versions.py'
+      - 'services/training/runtime_schema.py'
+      - 'services/training/runtime_evidence.py'
+      - 'services/training/experiment_service.py'
+      - 'tests/evolution_monitor/**'
+      - 'scripts/evolution_monitor_mutations.py'
+      - 'scripts/evolution_api_mutations.py'
+      - 'services/training/checkpoint_integrity.py'
+      - 'services/training/artifact_catalog.py'
+      - 'tests/checkpoint_integrity/**'
+      - 'tests/checkpoint_restore/**'
+      - 'tests/checkpoint_numeric/**'
+      - 'scripts/checkpoint_numeric_mutations.py'
+      - 'scripts/checkpoint_restore_mutations.py'
+      - 'training/hpc/jax_checkpoint.py'
+      - 'scripts/checkpoint_integrity_mutations.py'
       - 'tests/evolution/**'
+      - 'tests/evolution_evidence/**'
+      - 'tests/evolution_registry/**'
+      - 'tests/evolution_ingest/**'
+      - 'tests/evolution_journal/**'
+      - 'tests/evolution_export/**'
+      - 'tests/evolution_cli/**'
+      - 'scripts/evolution_cli_mutations.py'
+      - 'scripts/evolution_export_mutations.py'
+      - 'scripts/evolution_journal_mutations.py'
+      - 'scripts/evolution_ingest_mutations.py'
+      - 'scripts/evolution_registry_mutations.py'
+      - 'scripts/evolution_evidence_mutations.py'
       - 'scripts/evolution_mutations.py'
       - '.github/workflows/checkpoint-evolution.yml'
   workflow_dispatch:
@@ -21,7 +121,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # Public source only. No external actions, credentials or ML packages.
+      # Public source only. No external actions, credentials or accelerator packages.
       - name: Fetch exact workflow commit
         shell: bash
         run: |
@@ -35,3 +135,92 @@ jobs:
         run: python3 -m unittest discover -s tests/evolution -v
       - name: Targeted safety mutations
         run: python3 scripts/evolution_mutations.py
+
+      - name: Physical integrity tests
+        run: python3 -m unittest discover -s tests/checkpoint_integrity -v
+      - name: Physical integrity mutations
+        run: python3 scripts/checkpoint_integrity_mutations.py
+
+      - name: Restore contract tests
+        run: python3 -m unittest discover -s tests/checkpoint_restore -v
+      - name: Restore contract mutations
+        run: python3 scripts/checkpoint_restore_mutations.py
+
+      - name: Numeric inspection tests
+        run: python3 -m unittest discover -s tests/checkpoint_numeric -v
+      - name: Numeric inspection mutations
+        run: python3 scripts/checkpoint_numeric_mutations.py
+
+      - name: Runtime evidence tests
+        run: python3 -m unittest discover -s tests/evolution_evidence -v
+      - name: Runtime evidence mutations
+        run: python3 scripts/evolution_evidence_mutations.py
+
+      - name: Evolution registry tests
+        run: python3 -m unittest discover -s tests/evolution_registry -v
+      - name: Evolution registry mutations
+        run: python3 scripts/evolution_registry_mutations.py
+
+      - name: Evolution ingest tests
+        run: python3 -m unittest discover -s tests/evolution_ingest -v
+      - name: Evolution ingest mutations
+        run: python3 scripts/evolution_ingest_mutations.py
+
+      - name: Evidence journal tests
+        run: python3 -m unittest discover -s tests/evolution_journal -v
+      - name: Evidence journal mutations
+        run: python3 scripts/evolution_journal_mutations.py
+
+      - name: Evolution export tests
+        run: python3 -m unittest discover -s tests/evolution_export -v
+      - name: Evolution export mutations
+        run: python3 scripts/evolution_export_mutations.py
+
+      - name: Registered CLI tests
+        run: python3 -m unittest discover -s tests/evolution_cli -v
+      - name: Registered CLI mutations
+        run: python3 scripts/evolution_cli_mutations.py
+
+
+      - name: Install existing controller dependencies in isolated venv
+        run: |
+          set -euo pipefail
+          # The hosted runner default can advance beyond the pinned Pydantic ABI.
+          # Reuse an installed supported CPython, without actions/setup-python.
+          controller_python="$(command -v python3.12 || true)"
+          if [[ -z "$controller_python" ]]; then
+            shopt -s nullglob
+            candidates=("${RUNNER_TOOL_CACHE:-/opt/hostedtoolcache}"/Python/3.12.*/x64/bin/python3.12)
+            if (( ${#candidates[@]} )); then
+              controller_python="$(printf '%s\n' "${candidates[@]}" | sort -V | tail -n 1)"
+            fi
+          fi
+          test -x "$controller_python" || { echo "::error::CPython 3.12 required on the CPU runner"; exit 1; }
+          "$controller_python" -c 'import sys; assert sys.version_info[:2] == (3, 12); print(sys.version)'
+          "$controller_python" -m venv "$RUNNER_TEMP/evolution-api-venv"
+          "$RUNNER_TEMP/evolution-api-venv/bin/python" -m pip install --only-binary=:all: -r requirements-training-api.txt
+      - name: Authenticated controller contract tests
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_api -v'
+      - name: Controller boundary mutations
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_api_mutations.py'
+
+      - name: Monitor and historical reconciliation tests
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_monitor -v'
+      - name: Monitor boundary mutations
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_monitor_mutations.py'
+
+      - name: Delegated evaluation authorization and reservation tests
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_dispatch -v'
+      - name: Delegated evaluation boundary mutations
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_dispatch_mutations.py'
+
+      - name: Consolidation and reviewed migration tests
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_consolidation -v'
+      - name: Consolidation boundary mutations
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_consolidation_mutations.py'
+
+
+      - name: Terminal execution reconciliation tests
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" -m unittest discover -s tests/evolution_execution -v'
+      - name: Terminal execution boundary mutations
+        run: '"$RUNNER_TEMP/evolution-api-venv/bin/python" scripts/evolution_execution_mutations.py'

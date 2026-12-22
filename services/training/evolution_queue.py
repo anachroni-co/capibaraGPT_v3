@@ -5,7 +5,7 @@ Never dispatches, reserves or refunds accelerator resources.
 import json
 
 from . import evolution as e
-from .evolution_store import canonical
+from .evolution_registry import encode as canonical, EvolutionRegistry
 
 
 def validate_suite(spec, manifest):
@@ -37,18 +37,62 @@ def recommend(node, suites):
 
 class EvaluationQueue:
     def __init__(self, store):
+        e.require(isinstance(store, EvolutionRegistry), "Canonical runtime registry required")
         self.store = store
+        with store.transaction() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS evolution_queue (
+                request_id TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE,
+                payload TEXT NOT NULL, cancelled INTEGER NOT NULL CHECK(cancelled IN (0,1)))""")
+
+    @staticmethod
+    def _has(db, table):
+        return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
 
     @staticmethod
     def _dispatch_state(db, request_id):
-        rows = db.execute("""SELECT d.id,d.payload,s.receipt
-            FROM evolution_dispatches d LEFT JOIN evolution_scheduler_evidence s ON s.binding=d.id
-            WHERE json_extract(d.payload,'$.request')=?""", (request_id,)).fetchall()
-        for ident, raw, receipt in rows:
-            e.require(e.digest(json.loads(raw)) == ident, "Corrupt queued dispatch")
-        if any(row[2] is not None for row in rows):
-            return "ACCOUNTING_RECORDED"
-        return "BOUND" if rows else "QUEUED"
+        if EvaluationQueue._has(db, "evolution_execution_claims"):
+            row = db.execute("SELECT state FROM evolution_execution_claims WHERE request_id=?", (request_id,)).fetchone()
+            if row:
+                return row[0]
+        if EvaluationQueue._has(db, "evolution_dispatches"):
+            rows = db.execute("SELECT id,payload FROM evolution_dispatches WHERE json_extract(payload,'$.request')=?",
+                              (request_id,)).fetchall()
+            for ident, raw in rows:
+                e.require(e.digest(json.loads(raw)) == ident, "Corrupt queued dispatch")
+            if rows:
+                return "LEGACY_BOUND"
+        if EvaluationQueue._has(db, "evolution_evaluations") and db.execute(
+                "SELECT 1 FROM evolution_evaluations WHERE json_extract(payload,'$.report.request')=?",
+                (request_id,)).fetchone():
+            return "LEGACY_EVIDENCE"
+        if EvaluationQueue._has(db, "evolution_bundles") and db.execute(
+                "SELECT 1 FROM evolution_bundles WHERE request_id=?", (request_id,)).fetchone():
+            return "EVIDENCE_RECORDED"
+        return "QUEUED"
+
+    @staticmethod
+    def validated_payload(request_id, row, job, spec, node):
+        ident, raw, cancelled = row
+        payload = json.loads(raw)
+        e.fields(payload, "version request protocol manifest priority matched")
+        e.require(type(payload["version"]) is int and payload["version"] == 1
+                  and type(payload["priority"]) is int and 0 <= payload["priority"] <= 100
+                  and cancelled in (0, 1), "Invalid queue metadata")
+        categories = validate_suite(spec, payload["manifest"])
+        e.require(e.digest(payload) == ident and e.digest(job) == request_id
+                  and payload["request"] == job and payload["protocol"] == spec
+                  and payload["matched"] == sorted(categories.intersection(node["purposes"])),
+                  "Corrupt queue record")
+        return payload
+
+    @classmethod
+    def require_queued(cls, db, request_id, job, spec, node):
+        row = db.execute("SELECT id,payload,cancelled FROM evolution_queue WHERE request_id=?", (request_id,)).fetchone()
+        e.require(row is not None, "Reviewed benchmark queue entry required")
+        payload = cls.validated_payload(request_id, row, job, spec, node)
+        e.require(not row[2], "Cancelled evaluation request")
+        # Dispatch also checks actual committed claims under the same lock.
+        return payload["manifest"]
 
     def enqueue(self, spec, job, manifest, priority=50):
         e.require(type(priority) is int and 0 <= priority <= 100, "Invalid queue priority")
@@ -61,6 +105,7 @@ class EvaluationQueue:
             request_id = e.digest(job)
             payload = {"version": 1, "request": job, "protocol": spec, "manifest": manifest,
                        "priority": priority, "matched": sorted(categories.intersection(nodes[ident]["purposes"]))}
+            self.store.plan_in_transaction(db, ident, spec, job["target"], job["max_minutes"], job["devices"])
             prior = db.execute("SELECT id,payload,cancelled FROM evolution_queue WHERE request_id=?",
                                (request_id,)).fetchone()
             if prior is not None:
@@ -80,13 +125,17 @@ class EvaluationQueue:
     def list(self):
         with self.store.transaction() as db:
             records = []
+            nodes = {e.checkpoint(n): n for n in self.store._records(db)}
             for request_id, ident, raw, cancelled in db.execute(
                     "SELECT request_id,id,payload,cancelled FROM evolution_queue ORDER BY request_id"):
-                payload = json.loads(raw)
-                e.require(e.digest(payload) == ident and e.digest(payload["request"]) == request_id,
-                          "Corrupt queue record")
+                request = db.execute("SELECT checkpoint,payload,protocol FROM evolution_requests WHERE id=?",
+                                     (request_id,)).fetchone()
+                e.require(request is not None and request[0] in nodes, "Queue request absent from registry")
+                job, spec = map(json.loads, request[1:])
+                e.validate_request(job, request[0], nodes[request[0]], spec)
+                payload = self.validated_payload(request_id, (ident, raw, cancelled), job, spec, nodes[request[0]])
                 state = self._dispatch_state(db, request_id)
-                e.require(not cancelled or state == "QUEUED", "Cancelled queue has a dispatch")
+                e.require(not cancelled or state in ("QUEUED", "LEGACY_EVIDENCE"), "Cancelled queue has a dispatch")
                 records.append({"id": request_id, "state": "CANCELLED" if cancelled else state, **payload})
             return records
 
@@ -105,10 +154,12 @@ class EvaluationQueue:
         if budget["legacy_unaccounted_jobs"] or budget["over_budget"]:
             remaining = None
         with self.store.transaction() as db:
-            unreconciled = db.execute("SELECT COUNT(*) FROM evolution_dispatches").fetchone()[0]
-        # Evaluation dispatches do not yet share the resource reservation journal.
-        # Fail closed rather than treating an external execution as free budget.
-        if unreconciled:
+            unreconciled = (db.execute("SELECT COUNT(*) FROM evolution_dispatches").fetchone()[0]
+                            if self._has(db, "evolution_dispatches") else 0)
+            uncertain = (db.execute("SELECT COUNT(*) FROM evolution_execution_claims WHERE target='marenostrum5' AND state='SUBMITTING'").fetchone()[0]
+                         if self._has(db, "evolution_execution_claims") else 0)
+        # Native claims already count in BudgetView; legacy external bindings do not.
+        if unreconciled or uncertain:
             remaining = None
         for key in ("devices_per_node", "max_nodes", "max_minutes"):
             e.positive(budget[key])
@@ -139,4 +190,5 @@ class EvaluationQueue:
                           "requires_confirmation": True})
         return {"advisory_only": True, "reserves_resources": False, "observed_mn5_gpu_minutes": remaining,
                 "projected_mn5_gpu_minutes": available,
-                "unreconciled_evaluation_dispatches": unreconciled, "items": items}
+                "unreconciled_evaluation_dispatches": unreconciled, "uncertain_evaluation_claims": uncertain,
+                "items": items}

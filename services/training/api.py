@@ -1,6 +1,7 @@
 """Private Training Studio control API. No GPU dependencies required."""
 from dataclasses import asdict
 import logging
+import sqlite3
 from collections import OrderedDict
 from threading import Lock
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -22,7 +23,7 @@ from .research_dashboard import research_series, comparability
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None, cpu_queue=None, connectivity=None, publication_service=None, native_inputs=None, runtime_queue=None):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None, cpu_queue=None, connectivity=None, publication_service=None, native_inputs=None, runtime_queue=None, evolution_view=None, evolution_monitor=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -83,6 +84,26 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
     @app.get("/schema")
     def schema():
         return app.openapi()
+
+    @app.get("/evolution/checkpoints")
+    def evolution_checkpoints(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+        if evolution_view is None:
+            raise HTTPException(409, "Evolution view unavailable")
+        try:
+            return evolution_view.checkpoints(limit, offset)
+        except (sqlite3.Error, ValueError, KeyError, TypeError, RecursionError, OverflowError):
+            raise HTTPException(503, "Evolution inventory unavailable") from None
+
+    @app.post("/evolution/rank")
+    def evolution_rank(request: dict):
+        if evolution_view is None:
+            raise HTTPException(409, "Evolution view unavailable")
+        try:
+            return evolution_view.rank(request)
+        except (ValueError, OverflowError, RecursionError):
+            raise HTTPException(422, "Invalid protocol or selected evidence") from None
+        except (sqlite3.Error, KeyError, TypeError):
+            raise HTTPException(503, "Evolution ranking unavailable") from None
 
     @app.get("/clusters")
     def clusters():
@@ -417,9 +438,20 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         require_online()
         job = ref(ident)
         try:
-            return {"checkpoints": provider.checkpoints(job), "restore_verified": False}
+            markers = provider.checkpoints(job)
         except Exception:
             raise HTTPException(503, "Checkpoint inventory unavailable") from None
+        result = {"checkpoints": markers, "restore_verified": False}
+        if evolution_monitor is not None:
+            try:
+                result["evolution"] = evolution_monitor.observe(ident, job, markers)
+            except ValueError:
+                result["evolution"] = {"status": "rejected", "submission_authorized": False,
+                                       "promotion_authorized": False}
+            except Exception:
+                result["evolution"] = {"status": "unavailable", "submission_authorized": False,
+                                       "promotion_authorized": False}
+        return result
 
     @app.get("/experiments/{ident}/accounting")
     def accounting(ident: str):
@@ -614,6 +646,24 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
             return export_v2(exp,attempts,provider.name,observations)
         except ValueError:
             raise HTTPException(409,"Scientific snapshot rejected") from None
+
+    @app.post("/experiments/{ident}/evolution/reconcile")
+    def evolution_reconcile(ident: str):
+        require_online()
+        get(ident)
+        if evolution_monitor is None:
+            raise HTTPException(409, "Evolution monitor disabled")
+        # Explicit historical backfill using existing validated export and
+        # confirmed attempt observations. Request supplies no descriptors.
+        try:
+            envelope = snapshot_v2(ident)
+            return evolution_monitor.reconcile_snapshot(envelope)
+        except HTTPException:
+            raise
+        except ValueError:
+            raise HTTPException(409, "Evolution reconciliation rejected; review local descriptors") from None
+        except Exception:
+            raise HTTPException(503, "Evolution reconciliation unavailable") from None
 
     @app.get("/experiments/{ident}/registry-export-v2")
     def registry_export_v2(ident: str):
