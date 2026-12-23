@@ -77,6 +77,7 @@ nav:
       - Backends: architecture/backends.md
       - Layers: architecture/layers.md
       - Module Gate: architecture/module-gate.md
+      - "AnachroniOS integration (draft, Spanish)": architecture/anachronios-integration-spec.md
   - Guides:
       - Getting Started: guides/getting-started.md
       - Configuration: guides/configuration.md
