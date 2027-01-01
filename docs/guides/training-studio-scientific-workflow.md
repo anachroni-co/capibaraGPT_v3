@@ -86,3 +86,18 @@ it. Existing v1/v2 recommendation endpoints and dashboard are unchanged.
 The two-process CPU CI only verifies JAX collective coordination and
 synthetic numerical parity; MN5/TPU hardware execution is pending.
 See the [coordinated pilot guide](pallas-gpu-validation.md#fase-8--diagnóstico-coordinado-multiproceso).
+
+### Isolated physical-campaign protocol (phase 9)
+
+The experimental `scripts.benchmark_scan_physical` CLI plans bounded
+three-seed campaigns, runs only inside an existing allocation, assembles
+the six fresh candidate groups and persists their original rank receipts
+in the existing local SQLite file (`scan_physical_campaigns_v1`).
+The physical gate is independent of the v1/v2 recommendation endpoint,
+phase 8 diagnostic table and training attempts. It evaluates exact
+observed runtime/topology, per-seed latency, numerical parity and
+isolated-process allocator high-water; a positive result only permits
+manual full-model validation. Unavailable counters or CPU simulation
+block the gate; physical HBM peak is not claimed. No remote scheduler
+integration, Pallas activation or automatic profile change.
+See the [physical campaign guide](pallas-gpu-validation.md#fase-9--campañas-aisladas-para-h100-y-tpu-v5e).

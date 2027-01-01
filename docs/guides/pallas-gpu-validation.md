@@ -370,3 +370,118 @@ con autorización, evidencia de driver/flags/libtpu y dimensiones del
 kernel de entrenamiento, validación de memoria aislada y del modelo
 completo, tres semillas y puerta explícita de promoción. Las mejoras de
 tiempo de CPU simulada no son extrapolables a TPU/H100.
+
+### Fase 9 — campañas aisladas para H100 y TPU v5e
+
+Contrato experimental independiente `scan_physical_candidate_v1`.
+El controlador local **no** aprovisiona ni envía jobs. Un manifiesto UUID
+con revisión Git, proveedor esperado, etiqueta no secreta de asignación,
+topología, dimensiones efectivas del scan sintético, precisión y
+presupuesto define seis grupos de procesos nuevos. Semillas fijas
+0, 1, 2; por semilla secuencial vs. chunked (un candidato efectivo).
+El orden alterna por semilla, y cada grupo usa los mismos parámetros,
+un coordinador propio y archivos nuevos. No ejecutar dos grupos al mismo
+tiempo. El límite planificado es 6 × dispositivos × minutos por grupo;
+no es contabilidad real ni autorización de gasto. El scheduler existente
+debe imponer exclusividad de dispositivos, límite de tiempo total,
+cancelación de todos los ranks ante fallo y comprobar éxito antes de
+comenzar el grupo siguiente.
+
+Topologías previstas: MN5 H100, 1–4 nodos × 4 GPU; TPU v5e, hasta
+8 hosts × 8 chips (64), además de las configuraciones de un host 1/4/8
+y los cortes completos de 16/32. Fuente de las topologías TPU:
+[Google Cloud, TPU v5e](https://cloud.google.com/tpu/docs/v5e).
+No se promete que una asignación de 64 chips permita exponer un corte
+menor ni que el orden JAX sea siempre rank-major; cualquier discrepancia
+bloquea el piloto. No hay prueba física aún.
+
+Crear el manifiesto **offline**, indicando la revisión exacta y un límite
+aprobado. Los números siguientes son un ejemplo de planificación, no
+una solicitud de recursos (768 chip-minutos máximos planificados,
+equivalentes a 12,8 chip-horas):
+
+```bash
+python -m scripts.benchmark_scan_physical plan \
+  --provider tpu_v5e --revision "$REVISION_SHA" --runtime-id "$REVIEWED_RUNTIME_ID" \
+  --allocation-label "$NONSECRET_ALLOCATION_LABEL" --process-count 8 --local-devices 8 \
+  --wall-minutes 2 --max-device-minutes 768 --dtype bfloat16 \
+  --manifest /tmp/capibara-mh-plan.json
+```
+
+Para H100 en MN5, usar `--provider mn5_h100 --process-count 2
+--local-devices 4`, por ejemplo, y el límite aprobado correspondiente
+(96 GPU-min con dos minutos por grupo). El trabajador exige una
+asignación Slurm y exactamente un proceso por nodo; verifica
+`SLURM_PROCID/NTASKS/NNODES/LOCALID`. En TPU la etiqueta de asignación
+es declarada por el operador, no verificada por una API de Cloud.
+La identidad observada incluye revisión Git limpia de archivos
+versionados, versiones JAX/jaxlib/libtpu, versión del backend, versión
+NVIDIA observada por nvidia-smi cuando procede, hash de libtpu
+realmente mapeada cuando está disponible, huella de parámetros
+relevantes de JAX/XLA/allocator/NCCL/libtpu, versiones Python/NumPy,
+inventario global y digest de hostname con sal de campaña. No se
+almacenan nombres reales de host, flags en claro, rutas de librerías ni
+un volcado del entorno. Las huellas tienen alcance explícito, no son
+atestación de hardware ni aislamiento criptográfico.
+
+En una **asignación existente y autorizada**, copiar el mismo manifiesto
+a cada host. Para cada slot 0–5, ejecutar una nueva instancia del
+trabajador por rank con parámetros del scheduler y coordinador
+alcanzable. En una topología de un proceso se omite el coordinador.
+
+```bash
+python -m scripts.benchmark_scan_physical worker \
+  --manifest "$MANIFEST" --slot "$SLOT" --rank "$RANK" \
+  --coordinator "$COORDINATOR" --report "$OUTPUT_DIR/slot-$SLOT-rank-$RANK.json"
+# Solo tras éxito de los seis grupos completos:
+python -m scripts.benchmark_scan_physical assemble \
+  --manifest "$MANIFEST" --report /tmp/capibara-physical.json "$OUTPUT_DIR"/slot-*-rank-*.json
+python -m scripts.benchmark_scan_physical import \
+  --db /tmp/studio.sqlite /tmp/capibara-physical.json
+```
+
+Temporalmente se desactiva la caché persistente de compilación en cada
+trabajador experimental. Cada candidato se ejecuta en un grupo nuevo,
+sin la referencia previa: se mide tras el calentamiento, se copia cada
+resultado al host, se toma el snapshot final y **después** se valida
+todo (warmup y muestras) con NumPy forward/estado y seis gradientes de
+la referencia JAX global. Incluye reducción A FP32 y consenso de todos
+los ranks. Las muestras excluyen compilación, barreras previas y
+validación posterior. El contador de memoria es el high-water del
+allocator de JAX desde inicialización de proceso, incluyendo
+rendezvous, inputs y compilación, medido antes de la referencia. No es
+pico total de HBM, tráfico de red, ni memoria de entrenamiento completo.
+Si los contadores no están presentes o el pico no sube respecto del
+snapshot inicial, se bloquea la comparación de memoria. Una campaña
+de CPU jamás puede resultar elegible.
+
+El agregador reconstruye tiempos (máximo rank por repetición y mediana),
+tokens/s sintéticos, contador de memoria por dispositivo, ratio
+candidato/base por semilla, y decisión. Requiere todos los informes,
+nonce distinto por proceso, identidad de runtime y topología estables,
+tres semillas y paridad completa; elegibilidad solo para revisión
+manual de modelo si cada semilla mejora al menos un 5% y no retrocede
+el high-water de ningún dispositivo. La evidencia original y sus hashes
+se guardan en la tabla independiente `scan_physical_campaigns_v1`,
+idempotente e inmutable; corrupción o conflicto falla cerrado.
+`recommendation` y `physical_peak_memory_bytes` siempre son null.
+
+Escalabilidad de carga global fija: realizar campañas independientes
+con misma revisión, runtime/driver/configuración, versión y kind,
+precisión, longitud, D/N, chunk, semillas y presupuesto, ajustando
+batch por dispositivo para mantener idéntico batch global. El
+comparador rechaza CPU, identidad incompleta y cargas distintas:
+
+```bash
+python -m scripts.benchmark_scan_physical compare-scaling small.json large.json
+```
+
+La comparación da speedup y eficiencia por semilla entre esas campañas,
+no una medida pura de la red. Falta instrumentar pico físico HBM mediante
+herramientas nativas verificadas (por ejemplo, [JAX/XProf](https://docs.jax.dev/en/latest/device_memory_profiling.html))
+y controlar efectos de asignaciones distintas. Continúa bloqueada la
+vinculación positiva a intento de entrenamiento: el RuntimeRecord
+v1/v1.1 no acredita la forma efectiva D/N ni la identidad completa del
+kernel del modelo. El resultado nunca activa Pallas, un perfil ni
+entrenamiento. CI reproduce los seis grupos en CPU lógica FP32/BF16;
+no sustituye la campaña física ni la evaluación de modelo completo.

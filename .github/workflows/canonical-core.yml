@@ -18,6 +18,8 @@ on:
       - 'scripts/benchmark_scan_dispatch.py'
       - 'scripts/benchmark_scan_distributed.py'
       - 'scripts/benchmark_scan_multihost.py'
+      - 'scripts/benchmark_scan_physical.py'
+      - 'tests/unit/test_scan_physical.py'
       - 'tests/unit/test_scan_multihost.py'
       - 'tests/unit/test_scan_distributed.py'
       - 'tests/unit/test_scan_benchmark_protocol.py'
@@ -93,3 +95,38 @@ jobs:
           assert report["recommendation"] is None
           print("Validated two ranks, all XLA candidates, six gradients and collective consensus; diagnostic only.")
           PYTHON
+
+  physical-protocol:
+    name: Isolated campaign protocol on logical CPU (not accelerator measurements)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - run: pip install 'jax[cpu]==0.4.38' 'flax==0.10.2' 'optax==0.2.4' pytest
+      - run: python -m pytest -o addopts='' tests/unit/test_scan_physical.py -v
+      - name: Three seeds, two isolated candidates, two real JAX ranks, FP32 and BF16
+        run: |
+          set -e
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          for dtype in float32 bfloat16; do
+            python -m scripts.benchmark_scan_physical local --dtype "$dtype" --report "$tmp/$dtype.json"
+            python -m scripts.benchmark_scan_physical import --db "$tmp/control.sqlite" "$tmp/$dtype.json"
+            python - "$tmp/$dtype.json" "$tmp/control.sqlite" <<'PYTHON'
+          import sys
+          from pathlib import Path
+          from scan_profiles.physical import PhysicalCampaignCatalog, validate_bundle
+          report = validate_bundle(Path(sys.argv[1]).read_bytes())
+          assert PhysicalCampaignCatalog(sys.argv[2]).get(report["manifest"]["campaign"]) == report
+          assert len(report["evidence"]) == 12
+          assert len(report["paired_seeds"]) == 3
+          assert report["status"] == "blocked"
+          assert "cpu_simulation_not_physical" in report["blockers"]
+          assert report["recommendation"] is None
+          assert report["physical_peak_memory_bytes"] is None
+          print("Validated all 12 isolated rank receipts; CPU evidence cannot promote.")
+          PYTHON
+          done

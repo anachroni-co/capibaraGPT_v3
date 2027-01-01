@@ -26,6 +26,12 @@ def digest(raw):
 
 
 def validate_target(target):
+    return validate_coordinated_target(target, protocol=PROTOCOL, min_processes=2,
+                                       max_processes=MAX_PROCESSES, max_local_devices=MAX_LOCAL_DEVICES)
+
+
+def validate_coordinated_target(target, *, protocol, min_processes, max_processes, max_local_devices):
+    """Shared topology checks; callers retain distinct versioned protocol bounds."""
     _exact(target, ("protocol", "key", "environment", "topology",
                     "coefficient_budget", "requested_chunks", "repetitions"))
     env, topology = target["environment"], target["topology"]
@@ -34,8 +40,8 @@ def validate_target(target):
     _exact(topology, ("scheme", "execution_class", "axis", "local_device_count", "devices",
                       "global_batch"))
     count, local = env["process_count"], topology["local_device_count"]
-    if (target["protocol"] != PROTOCOL or type(count) is not int or not 2 <= count <= MAX_PROCESSES
-            or type(local) is not int or not 1 <= local <= MAX_LOCAL_DEVICES
+    if (target["protocol"] != protocol or type(count) is not int or not min_processes <= count <= max_processes
+            or type(local) is not int or not 1 <= local <= max_local_devices
             or type(env["device_count"]) is not int or env["device_count"] != count * local
             or env["platform"] not in tuple(KINDS) or topology["execution_class"] != KINDS[env["platform"]]
             or topology["scheme"] != "pmap_shared_a_fp32" or topology["axis"] != "data"):

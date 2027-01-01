@@ -269,3 +269,35 @@ Pendiente: validación física en asignaciones ya autorizadas, watch-dog
 del scheduler para todos los ranks, identidad del runtime del modelo y
 evidencia de memoria, protocolo de tres semillas y promoción explícita.
 No se crean asignaciones, no se activa Pallas ni se fusiona main.
+
+### Fase 9 — preparación de la validación física reproducible
+
+Cierre fase 8 para `99f9a75`: [núcleo numérico/coordinación](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53133752067)
+155 passed, 14 nativos omitidos, 45 subtests; 5/5 + 24 subtests en
+cada topología 2/4 CPU lógicas, y 5/5 + 24 subtests y dos procesos JAX
+efectivos para el diagnóstico coordinado.
+[Python](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53133751999)
+1435 passed, 138 skipped, 121 subtests. Los seis workflows concluyeron
+en verde, incluidos [HPC](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53133752000),
+[Phoenix](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53133752143),
+[Linux](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53133752087) y
+[docs](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53133751984).
+
+Nuevo protocolo independiente de seis grupos aislados, 3 semillas y
+dos candidatos XLA, con límites explícitos de recursos, identificación
+observada de backend/driver/libtpu/flags/topología, evidencia por rank,
+consenso global y paridad forward/estado/seis gradientes. Preparado
+para MN5 H100 y TPU v5e-64 (8 hosts × 8 chips según documentación de
+Google Cloud); la CI requiere campaña completa CPU FP32/BF16 y bloqueo
+de promoción desde simulación. Medición de allocator antes de la
+referencia, máximo rank por muestra y criterio 5% por semilla sin
+regresión de memoria observada. Comparación offline de escalabilidad
+con carga global fija; fuente y limitaciones en
+[guía fase 9](../guides/pallas-gpu-validation.md#fase-9--campañas-aisladas-para-h100-y-tpu-v5e).
+
+Pendiente: ejecución en asignaciones físicas autorizadas y revisión de
+los contadores reales (pico físico HBM aún no medido), vínculo exacto
+del kernel y configuración del modelo de entrenamiento, validación
+end-to-end y puerta explícita de promoción. No hay asignaciones
+accesibles en el entorno de desarrollo, no se despachan trabajos,
+no se activa Pallas ni se fusiona main.

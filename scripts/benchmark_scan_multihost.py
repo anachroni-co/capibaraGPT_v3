@@ -23,7 +23,7 @@ from scan_profiles.multihost import (
 from scan_profiles.policy import ScanProfileKey
 
 
-def capture(args, jax):
+def capture(args, jax, *, protocol=PROTOCOL, validator=validate_target):
     import jaxlib
     from scripts.benchmark_scan_distributed import device_identity
     from scripts.validate_pallas_native import clean_git_revision, package_version
@@ -40,7 +40,7 @@ def capture(args, jax):
     kind = devices[0].device_kind
     key = ScanProfileKey(args.platform, kind, runtime_identity(args.runtime_id, versions),
                          args.batch_per_device, args.length, args.dim, args.state_size, args.dtype)
-    target = dict(protocol=PROTOCOL, key=asdict(key),
+    target = dict(protocol=protocol, key=asdict(key),
                   environment=dict(revision=clean_git_revision(), runtime_id=args.runtime_id,
                                    versions=versions, platform=args.platform, device_kind=kind,
                                    process_count=args.process_count, device_count=total),
@@ -49,21 +49,18 @@ def capture(args, jax):
                                 global_batch=total * key.batch, devices=[device_identity(d) for d in devices]),
                   coefficient_budget=args.coefficient_budget, requested_chunks=args.chunks,
                   repetitions=args.repetitions)
-    validate_target(target)
+    validator(target)
     return target
 
 
-def benchmark(args, jax):
+def prepare_workload(target, key, plans, *, seed, rank, consensus_hash, jax):
     import jax.numpy as jnp
     import numpy as np
     from models.cpu_scan import cpu_scan
     from models.scan_dispatch import execute_scan
 
-    target = capture(args, jax)
-    key, plans = validate_target(target)
-    consensus_hash = campaign_identity(target, args.campaign, args.seed)
-    count, local = target["environment"]["device_count"], args.local_devices
-    offset = args.rank * local
+    count, local = target["environment"]["device_count"], target["topology"]["local_device_count"]
+    offset = rank * local
     selection = slice(offset, offset + local)
     devices = jax.local_devices()
 
@@ -98,7 +95,7 @@ def benchmark(args, jax):
     b, l, d, n = key.batch, key.length, key.dim, key.state_size
     dtype = getattr(jnp, key.dtype)
     tol = 2e-3 if key.dtype == "bfloat16" else 2e-5
-    rng = np.random.default_rng(args.seed)
+    rng = np.random.default_rng(seed)
 
     def arr(shape, scale, dt=dtype):
         return np.asarray(rng.standard_normal(shape) * scale, dtype=dt)
@@ -115,13 +112,6 @@ def benchmark(args, jax):
     host_args = (dt, a, bb, cc, x, h, valid, reset)
     sharded = sync(tuple(shard(value[selection]) for value in host_args))
 
-    # Each rank independently runs the whole bounded global reference on one
-    # local device, without a collective. NumPy checks its local forward/state.
-    oracle = [cpu_scan(*[np.asarray(value[i], dtype=np.float32) for value in host_args[:5]],
-                       valid[i], initial_state=h[i], reset=reset[i])
-              for i in range(offset, offset + local)]
-    oracle_y, oracle_h = (np.stack(items) for items in zip(*oracle))
-
     def local_gradient(plan):
         def objective(dt, a, b, c, x, h, valid, reset):
             y, state = execute_scan(plan, dt, a, b, c, x, valid, initial_state=h, reset=reset)
@@ -134,23 +124,33 @@ def benchmark(args, jax):
         aggregate = jnp.broadcast_to(mean_a, grads[1].shape)
         return result, (grads[0], aggregate, *grads[2:])
 
-    whole = sync(tuple(jax.device_put(value, devices[0]) for value in host_args))
-    expected = sync(jax.jit(reference, device=devices[0])(*whole))
-    expected_leaves = [np.asarray(v, dtype=np.float32)[selection]
-                       for v in jax.tree_util.tree_leaves(expected)]
+    def make_checker():
+        # Each rank independently runs the whole bounded global reference on one
+        # local device, without a collective. NumPy checks its local forward/state.
+        oracle = [cpu_scan(*[np.asarray(value[i], dtype=np.float32) for value in host_args[:5]],
+                           valid[i], initial_state=h[i], reset=reset[i])
+                  for i in range(offset, offset + local)]
+        oracle_y, oracle_h = (np.stack(items) for items in zip(*oracle))
 
-    def check(value):
-        (_, (y, state)), grads = value
-        leaves = [np.asarray(v, dtype=np.float32) for v in jax.tree_util.tree_leaves(value)]
-        if (np.asarray(y).shape != oracle_y.shape or np.asarray(state).shape != oracle_h.shape
-                or not np.allclose(np.asarray(y), oracle_y, atol=tol, rtol=tol)
-                or not np.allclose(np.asarray(state), oracle_h, atol=tol, rtol=tol)
-                or len(grads) != 6 or grads[1].dtype != jnp.float32
-                or len(leaves) != len(expected_leaves)
-                or not all(a.shape == e.shape and np.all(np.isfinite(a))
-                           and np.allclose(a, e, atol=tol, rtol=tol)
-                           for a, e in zip(leaves, expected_leaves))):
-            raise ValueError("Forward/state, six gradients or FP32 shared A reduction failed")
+        whole = sync(tuple(jax.device_put(value, devices[0]) for value in host_args))
+        expected = sync(jax.jit(reference, device=devices[0])(*whole))
+        expected_leaves = [np.asarray(v, dtype=np.float32)[selection]
+                           for v in jax.tree_util.tree_leaves(expected)]
+
+        def check(value):
+            (_, (y, state)), grads = value
+            leaves = [np.asarray(v, dtype=np.float32) for v in jax.tree_util.tree_leaves(value)]
+            if (np.asarray(y).shape != oracle_y.shape or np.asarray(state).shape != oracle_h.shape
+                    or not np.allclose(np.asarray(y), oracle_y, atol=tol, rtol=tol)
+                    or not np.allclose(np.asarray(state), oracle_h, atol=tol, rtol=tol)
+                    or len(grads) != 6 or grads[1].dtype != jnp.float32
+                    or len(leaves) != len(expected_leaves)
+                    or not all(a.shape == e.shape and np.all(np.isfinite(a))
+                               and np.allclose(a, e, atol=tol, rtol=tol)
+                               for a, e in zip(leaves, expected_leaves))):
+                raise ValueError("Forward/state, six gradients or FP32 shared A reduction failed")
+
+        return check
 
     def candidate(plan):
         gradient = local_gradient(plan)
@@ -163,6 +163,22 @@ def benchmark(args, jax):
         # required. All ranks call pmaps in identical order.
         return jax.pmap(step, axis_name="data")
 
+    def to_host(value):
+        return jax.tree_util.tree_map(lambda v: np.asarray(v).copy(), value)
+
+    return dict(barrier=barrier, sync=sync, make_checker=make_checker, candidate=candidate,
+                to_host=to_host, sharded=sharded, consensus=consensus, devices=devices)
+
+
+def benchmark(args, jax):
+    target = capture(args, jax)
+    key, plans = validate_target(target)
+    consensus_hash = campaign_identity(target, args.campaign, args.seed)
+    work = prepare_workload(target, key, plans, seed=args.seed, rank=args.rank,
+                            consensus_hash=consensus_hash, jax=jax)
+    barrier, sync, candidate, sharded = (work[k] for k in ("barrier", "sync", "candidate", "sharded"))
+    consensus, devices = work["consensus"], work["devices"]
+    check = work["make_checker"]()
     labels, orders = labels_and_orders(plans, args.repetitions)
     active, rows = {}, {}
     for plan, label in zip(plans, labels):
