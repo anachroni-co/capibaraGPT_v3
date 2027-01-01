@@ -6,6 +6,7 @@ from training.hpc.cluster_config import ClusterConfig
 from training.hpc.providers.marenostrum5 import MareNostrumProvider
 from training.hpc.remote.ssh_client import SSHClient
 from .local_database import configured_database
+from scan_profiles.catalog import ScanProfileCatalog
 from .api import create_app
 from .atomic_journal import AtomicJournal
 from .runtime_evidence import RuntimeEvidenceStore
@@ -46,7 +47,7 @@ def app_factory():
     outbox=SyncOutbox(store.path)
     publication=PublicationService(outbox,connectivity) if cfg.get('github_registry_enabled') is True else None
     return create_app(token=os.environ["CAPIBARA_TRAINING_TOKEN"],
-        store=store, profile=profile,
+        store=store, profile=profile, scan_profiles=ScanProfileCatalog(store.path),
         datasets=cfg.get("datasets",{}), managed_datasets=managed, dataset_lifecycle=lifecycle, dataset_queue=DatasetQueue(lifecycle) if lifecycle else None,
         connectivity=connectivity, native_inputs=native, runtime_queue=runtime_queue, cpu_queue=configured_cpu_queue(cfg,ledger,catalog), atomic_submissions=True, runtime_evidence=RuntimeEvidenceStore(store.path),
         sync_outbox=outbox, publication_service=publication, budget_view=BudgetView(registry,profile), accounting_journal=AccountingJournal(store.path),

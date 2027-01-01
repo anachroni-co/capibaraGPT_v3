@@ -18,6 +18,7 @@ on:
       - 'scripts/benchmark_scan_dispatch.py'
       - 'tests/unit/test_scan_benchmark_protocol.py'
       - 'models/scan_profile_catalog.py'
+      - 'scan_profiles/**'
       - 'scripts/scan_profile_catalog.py'
       - 'tests/unit/test_scan_profile_catalog.py'
       - 'models/hybrid_cache.py'

@@ -171,3 +171,35 @@ esta fase. Pendiente fase 6: integrar la lectura de recomendaciones y
 trazabilidad de evidencia en Training Studio (sin envío remoto automático),
 validar con recursos autorizados TPU/GPU y medir memoria real y entrenamiento
 completo antes de cualquier promoción.
+
+### Fase 6 — Training Studio, consulta experimental y compatibilidad
+
+Cierre fase 5: [CI numérico](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53127349696)
+155 passed, 14 skipped nativos, 45 subtests; [CI Python](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53127349572)
+1419 passed, 137 skipped, 73 subtests, y [docs](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53127349568)
+en verde para `7a223fb`.
+
+Se integra la recomendación offline en la API privada y LiveView de Training
+Studio, con el mismo catálogo SQLite, consulta limitada/autenticada y
+funcionamiento sin conectividad remota. Se extrae la política y el catálogo
+a `scan_profiles` (solo biblioteca estándar) para que el paquete Linux
+no dependa del paquete de modelos ni de JAX; se conservan los imports y
+comandos anteriores. La interfaz muestra tiempos por candidato, peor ratio
+pareado, presupuesto de coeficientes, estimaciones del compilador si están
+completas y hashes por semilla. No presenta dichas estimaciones como pico
+físico, que sigue sin medir.
+
+Se contrasta opcionalmente un objetivo con el intento y la observación
+runtime ya almacenada: identidad, digest, dispositivo/topología, código,
+versiones, batch, contexto y precisión. La ejecución MN5 actual utiliza
+cuatro GPU por nodo y es incompatible con perfiles de un solo dispositivo.
+La identidad exacta del driver/flags/libtpu y D/N no está en RuntimeRecord
+v1/v1.1; incluso una coincidencia parcial bloquea la recomendación vinculada
+al intento. La consulta independiente del objetivo sigue disponible, sin
+promover perfiles basados en una identidad incompleta. Véase
+[flujo científico de Training Studio](../guides/training-studio-scientific-workflow.md#experimental-xla-scan-profiles-phase-6).
+
+Pendiente: campaña física autorizada TPU v5e/H100, medición aislada de
+memoria, alcance y protocolo multi-dispositivo, evidencia de driver y
+dimensiones efectivas del kernel, evaluación de entrenamiento completo y
+puerta de promoción explícita. Sin envío de trabajos ni cambios de runtime.
