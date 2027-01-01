@@ -2,7 +2,27 @@
 import argparse
 import importlib.metadata
 import json
+import re
+import subprocess
 from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def clean_git_revision():
+    """Identify a clean tracked checkout, not a caller-declared revision."""
+    try:
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                                      text=True, timeout=10).strip()
+        changes = subprocess.check_output(
+            ["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
+            text=True, timeout=10).strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("Cannot verify Git checkout") from exc
+    if changes or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("Requires a clean Git checkout for native evidence")
+    return sha
 
 
 EXPECTED_CASES = 7  # original forward + two VJPs + four mask/reset cases
@@ -64,6 +84,10 @@ def main():
                   runtime_id=args.runtime_id, devices=actual, versions=versions,
                   accepted=False, scope="Capibara native correctness; not upstream reproducer")
     errors = []
+    try:
+        report["revision"] = clean_git_revision()
+    except ValueError as exc:
+        errors.append(str(exc))
     if not args.runtime_id.strip():
         errors.append("Runtime identity is empty")
     if len(devices) != 1 or jax.process_count() != 1:

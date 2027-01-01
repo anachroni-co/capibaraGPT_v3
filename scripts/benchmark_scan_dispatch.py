@@ -1,7 +1,10 @@
-"""Bounded opt-in XLA scan pilot: python -m scripts.benchmark_scan_dispatch."""
+"""Bounded opt-in XLA/Pallas scan pilot; never activates Pallas dispatch."""
 import argparse
+import hashlib
 import json
 from dataclasses import asdict
+from math import isfinite
+from pathlib import Path
 from statistics import median
 from time import perf_counter
 
@@ -13,19 +16,115 @@ from models.scan_dispatch import (
     plan_scan,
     select_profiled_scan,
 )
+from scripts.validate_pallas_native import EXPECTED_CASES, clean_git_revision, package_version
+
+
+def require_native_evidence(evidence, *, platform, kind, versions, runtime_id, revision):
+    """Match reviewed local reports to the exact native execution environment."""
+    if platform not in ("tpu", "gpu") or not isinstance(evidence, dict):
+        raise ValueError("Native Pallas requires TPU/GPU evidence")
+    if evidence.get("accepted") is not True or evidence.get("revision") != revision:
+        raise ValueError("Native evidence is not accepted for this revision")
+    if platform == "tpu":
+        from scripts.validate_rd10 import SOURCE_SHA256, classify_repro, upstream_status
+        rows = evidence.get("reproductions")
+        try:
+            valid_rows = (isinstance(rows, list) and upstream_status(rows) == "pass"
+                          and all(classify_repro(row["process"], row["mode"], versions) == "pass"
+                                  for row in rows))
+        except (KeyError, TypeError, AttributeError, ValueError):
+            valid_rows = False
+        if (evidence.get("upstream_status") != "pass"
+                or evidence.get("source_sha256") != SOURCE_SHA256 or not valid_rows):
+            raise ValueError("RD-10 upstream evidence is incomplete or invalid")
+        native = evidence.get("capibara")
+        preflight = evidence.get("preflight", {})
+        if (not isinstance(preflight, dict) or evidence.get("runtime_id") != runtime_id
+                or preflight.get("versions") != versions
+                or preflight.get("devices") != [{"platform": platform, "device_kind": kind}]
+                or preflight.get("backend") != platform or preflight.get("process_count") != 1):
+            raise ValueError("RD-10 environment does not match")
+    else:
+        native = evidence
+    if not isinstance(native, dict):
+        raise ValueError("Missing native Capibara report")
+    selected, passed = native.get("selected"), native.get("passed")
+    if (native.get("accepted") is not True or native.get("exit_code") != 0
+            or native.get("problems") != [] or native.get("revision") != revision
+            or native.get("runtime_id") != runtime_id or native.get("versions") != versions
+            or native.get("target") != platform or native.get("expected_device_kind") != kind
+            or native.get("devices") != [{"platform": platform, "device_kind": kind}]
+            or not isinstance(selected, list) or selected != passed
+            or len(selected) != EXPECTED_CASES
+            or not all(isinstance(node, str) and f"native_{platform}" in node for node in selected)
+            or len(set(selected)) != EXPECTED_CASES):
+        raise ValueError("Native Capibara report is incompatible or incomplete")
+
+
+def compiler_memory(compiled):
+    """Compiler-reported buffer estimates, not measured device peak."""
+    try:
+        stats = compiled.memory_analysis()
+    except (AttributeError, NotImplementedError, RuntimeError, ValueError):
+        return None
+    if stats is None:
+        return None
+    fields = ("argument_size_in_bytes", "output_size_in_bytes", "temp_size_in_bytes",
+              "alias_size_in_bytes", "generated_code_size_in_bytes")
+    values = {}
+    for field in fields:
+        value = getattr(stats, field, None)
+        values[field] = value if type(value) is int and value >= 0 else None
+    essential = [values[field] for field in fields[:4]]
+    if any(v is None for v in essential):
+        values["estimated_data_bytes"] = None
+    else:
+        args, out, temp, alias = essential
+        values["estimated_data_bytes"] = args + out + temp - alias if alias <= args + out else None
+    return values
+
+
+def device_memory(device):
+    """Global allocator telemetry, possibly absent/cumulative; never a kernel peak."""
+    try:
+        stats = device.memory_stats()
+    except (AttributeError, NotImplementedError, RuntimeError, ValueError):
+        return None
+    if not isinstance(stats, dict):
+        return None
+    keys = ("bytes_in_use", "peak_bytes_in_use", "bytes_limit", "pool_bytes", "peak_pool_bytes")
+    return {k: stats[k] for k in keys if type(stats.get(k)) is int and stats[k] >= 0} or None
+
+
+def rotated_order(items, repetition):
+    if not items:
+        return []
+    offset = repetition % len(items)
+    return items[offset:] + items[:offset]
+
+
+def timing_summary(samples, positions):
+    if not samples or not all(isfinite(x) and x > 0 for x in samples):
+        return None
+    med = median(samples)
+    return dict(median_seconds=med, min_seconds=min(samples), max_seconds=max(samples),
+                median_positions_per_second=positions / med)
 
 
 def benchmark(key, capabilities, *, coefficient_budget, chunks=(16, 32, 64),
-              repetitions=5, seed=0):
+              repetitions=5, seed=0, native_evidence_path=None, runtime_id=None):
     """Single-device synthetic recurrence; no external data, no training jobs."""
     import jax
     import jax.numpy as jnp
+    import jaxlib
     import numpy as np
+    from models.cpu_scan import cpu_scan
 
     devices = jax.local_devices()
     if len(devices) != 1 or jax.process_count() != 1:
         raise ValueError("Expose exactly one accelerator for this pilot")
-    if capabilities != detect_capabilities(devices[0]):
+    device = devices[0]
+    if capabilities != detect_capabilities(device):
         raise ValueError("Provided capabilities do not match the actual accelerator")
     if not 3 <= repetitions <= 20 or len(chunks) > 8:
         raise ValueError("Use 3–20 repetitions and at most eight chunks")
@@ -47,6 +146,24 @@ def benchmark(key, capabilities, *, coefficient_budget, chunks=(16, 32, 64),
         plan = plan_scan(capabilities, **shape, mode="chunked", chunk_size=chunk)
         if plan not in plans:
             plans.append(plan)
+    specs = [(f"xla_{p.mode}_{p.chunk_size}", p) for p in plans]
+    provenance = None
+    if native_evidence_path is not None:
+        if not capabilities.pallas_importable or d % 128 or n % 8:
+            raise ValueError("Pallas prototype requires importable Pallas, D multiple 128 and N multiple 8")
+        versions = dict(jax=jax.__version__, jaxlib=jaxlib.__version__, libtpu=package_version("libtpu"))
+        identity = f"{runtime_id}|jax={jax.__version__}|jaxlib={jaxlib.__version__}"
+        if not runtime_id or key.runtime_id != identity or jax.default_backend() != device.platform:
+            raise ValueError("Native runtime identity/backend mismatch")
+        revision = clean_git_revision()
+        data = Path(native_evidence_path).read_bytes()
+        evidence = json.loads(data)
+        require_native_evidence(evidence, platform=device.platform, kind=device.device_kind,
+                                versions=versions, runtime_id=runtime_id, revision=revision)
+        provenance = dict(sha256=hashlib.sha256(data).hexdigest(),
+                          revision=revision, runtime_id=runtime_id, versions=versions)
+        specs.append(("pallas_native", None))
+
     rng = np.random.default_rng(seed)
     dtype = getattr(jnp, key.dtype)
 
@@ -68,69 +185,106 @@ def benchmark(key, capabilities, *, coefficient_budget, chunks=(16, 32, 64),
             leaf.block_until_ready()
         return tree
 
+    def host(tree):
+        return [np.asarray(v, dtype=np.float32) for v in jax.tree_util.tree_leaves(tree)]
+
     sync(args)
-    records, measurements = [], []
+    oracle = cpu_scan(*[np.asarray(v, dtype=np.float32) for v in args[:5]],
+                      np.asarray(valid), initial_state=np.asarray(h), reset=np.asarray(reset))
+    records, measurements, active = [], [], []
     expected = None
     tol = 2e-3 if key.dtype == "bfloat16" else 2e-5
-    for plan in plans:
+
+    def matches(actual):
+        (_, (y, state)), _ = actual
+        leaves = host(actual)
+        return (all(v.shape == o.shape and np.allclose(np.asarray(v), o, atol=tol, rtol=tol)
+                    for v, o in zip((y, state), oracle))
+                and len(leaves) == len(expected)
+                and all(a.shape == e.shape and np.all(np.isfinite(a))
+                        and np.allclose(a, e, atol=tol, rtol=tol)
+                        for a, e in zip(leaves, expected)))
+
+    before = device_memory(device)
+    for label, plan in specs:
+        record = dict(candidate=label, plan=asdict(plan) if plan is not None else None,
+                      validated=False, seconds=[], median_seconds=None, compiler_memory=None)
+        records.append(record)
+
         def objective(dt, A, B, C, x, h, valid, reset, plan=plan):
-            y, state = execute_scan(plan, dt, A, B, C, x, valid,
-                                    initial_state=h, reset=reset)
+            if plan is None:
+                from models.pallas_scan import pallas_scan
+                y, state = pallas_scan(dt, A, B, C, x, valid, initial_state=h,
+                                       reset=reset, interpret=False, target=device.platform)
+            else:
+                y, state = execute_scan(plan, dt, A, B, C, x, valid,
+                                        initial_state=h, reset=reset)
             loss = jnp.mean(y * y) + .3 * jnp.mean(state * state)
             return loss, (y, state)
 
-        # Full forward outputs, loss and all six gradients are returned.
-        # This prevents dead-code elimination of unused forward outputs.
+        # Return full forward outputs, loss and all six gradients.
         fn = jax.jit(jax.value_and_grad(objective, argnums=tuple(range(6)), has_aux=True))
         started = perf_counter()
         try:
             compiled = fn.lower(*args).compile()
-            compile_seconds = perf_counter() - started
+            record["compile_seconds"] = perf_counter() - started
+            record["compiler_memory"] = compiler_memory(compiled)
             actual = sync(compiled(*args))
+            if plan == baseline:
+                expected = host(actual)
+            if not matches(actual):
+                raise ValueError("Forward oracle or gradient parity failed")
+            record["validated"] = True
+            active.append((record, plan, compiled))
         except (RuntimeError, ValueError) as exc:
             if plan == baseline:
                 raise
-            records.append(dict(plan=asdict(plan), validated=False,
-                                error=f"{type(exc).__name__}: {exc}",
-                                seconds=[], median_seconds=None))
-            continue
-        leaves = [np.asarray(v, dtype=np.float32)
-                  for v in jax.tree_util.tree_leaves(actual)]
-        if expected is None:
-            expected = leaves
-        valid_result = len(leaves) == len(expected) and all(
-            a.shape == b.shape and np.all(np.isfinite(a))
-            and np.allclose(a, b, atol=tol, rtol=tol)
-            for a, b in zip(leaves, expected)
-        )
-        if plan == baseline and not valid_result:
-            raise RuntimeError("Sequential baseline is non-finite")
-        samples = []
-        if valid_result:
-            # Warm result above; synchronization on every timed iteration.
+            record["error"] = f"{type(exc).__name__}: {exc}"
+
+    # Warm all candidates, rotate order each round. Host comparisons are outside timing.
+    order_log = []
+    for rep in range(repetitions):
+        order = rotated_order(active, rep)
+        order_log.append([record["candidate"] for record, _, _ in order if record["validated"]])
+        for record, plan, compiled in order:
+            if not record["validated"]:
+                continue
             try:
-                for _ in range(repetitions):
-                    started = perf_counter()
-                    sync(compiled(*args))
-                    samples.append(perf_counter() - started)
+                started = perf_counter()
+                actual = sync(compiled(*args))
+                duration = perf_counter() - started
+                if not matches(actual):
+                    raise ValueError("Timed result failed numerical parity")
+                record["seconds"].append(duration)
             except (RuntimeError, ValueError) as exc:
                 if plan == baseline:
                     raise
-                records.append(dict(plan=asdict(plan), validated=False,
-                                    error=f"{type(exc).__name__}: {exc}",
-                                    seconds=samples, median_seconds=None))
-                continue
-            measurements.append(ScanMeasurement(key, plan, median(samples),
-                                                repetitions, True))
-        records.append(dict(plan=asdict(plan), validated=bool(valid_result),
-                            compile_seconds=compile_seconds, seconds=samples,
-                            median_seconds=median(samples) if samples else None))
+                record["validated"] = False
+                record["error"] = f"{type(exc).__name__}: {exc}"
+    for record, plan, _ in active:
+        summary = timing_summary(record["seconds"], b * l)
+        if record["validated"] and len(record["seconds"]) == repetitions and summary:
+            record.update(summary)
+            if plan is not None:
+                measurements.append(ScanMeasurement(key, plan, summary["median_seconds"],
+                                                    repetitions, True))
+        else:
+            record["validated"] = False
+            if plan == baseline:
+                raise RuntimeError("Baseline timing was incomplete or invalid")
+    baseline_seconds = records[0]["median_seconds"]
+    for record in records:
+        if record["validated"]:
+            record["speedup_vs_xla_sequential"] = baseline_seconds / record["median_seconds"]
     selected = select_profiled_scan(capabilities, key, coefficient_budget=coefficient_budget,
                                     measurements=measurements)
     return dict(key=asdict(key), seed=seed, tolerance=tol,
                 coefficient_budget=coefficient_budget, measurements=records,
-                selected=asdict(selected), peak_memory_bytes=None,
-                scope="synthetic single-device forward+backward; no native Pallas")
+                selected=asdict(selected), round_order=order_log, peak_memory_bytes=None,
+                global_allocator_before=before, global_allocator_after=device_memory(device),
+                native_evidence=provenance,
+                scope="synthetic single-device forward+backward; no Pallas promotion",
+                memory_scope="compiler estimates and cumulative allocator snapshots, not measured kernel peak")
 
 
 def main():
@@ -145,7 +299,12 @@ def main():
     parser.add_argument("--coefficient-budget", type=int, default=8 * 1024 * 1024)
     parser.add_argument("--repetitions", type=int, default=5)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--native-evidence", type=Path,
+                        help="RD-10 combined report (TPU) or native gate report (GPU), same revision")
+    parser.add_argument("--report", type=Path, help="Optional fresh JSON evidence file")
     args = parser.parse_args()
+    if args.report is not None and args.report.exists():
+        parser.error("Choose a fresh report path")
     import jax
     import jaxlib
 
@@ -157,8 +316,14 @@ def main():
     key = ScanProfileKey(caps.platform, caps.device_kind, identity, args.batch, args.length,
                          args.dim, args.state_size, args.dtype)
     result = benchmark(key, caps, coefficient_budget=args.coefficient_budget,
-                       repetitions=args.repetitions, seed=args.seed)
-    print(json.dumps(result, indent=2, allow_nan=False))
+                       repetitions=args.repetitions, seed=args.seed,
+                       native_evidence_path=args.native_evidence, runtime_id=args.runtime_id)
+    if args.report is not None:
+        with args.report.open("x", encoding="utf-8") as handle:
+            json.dump(result, handle, indent=2, allow_nan=False)
+            handle.write("\n")
+    else:
+        print(json.dumps(result, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":

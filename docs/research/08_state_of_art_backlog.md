@@ -112,3 +112,26 @@ la incidencia; verificar localmente el código fuente antes de ejecutarlo.
 No hay TPU ni gcloud en el entorno de desarrollo actual: **NO-GO para activar
 Pallas**, pendiente de acceso a una asignación real y del informe nativo.
 No se instalan dependencias ni se hacen cambios en el runtime estable.
+
+### Fase 4 — benchmark de ejecución y memoria
+
+La puerta RD-10 del commit [5511d8b](https://github.com/anachroni-co/capibaraGPT_v3/commit/5511d8b40f8c3cdc156d283f6a96fc680e55e400)
+pasó [CI numérico](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53125557838)
+con 138 passed, 14 skipped (nativos), 10 subtests passed. Documentación en verde;
+sin recurso TPU real ni evidencia RD-10 nativa, no se promueve Pallas.
+
+Se amplía el piloto existente `scripts/benchmark_scan_dispatch.py`, sin
+duplicar dispatcher: XLA secuencial/por bloques y Pallas nativo opcional,
+previa evidencia compatible del mismo commit, dispositivo, versiones y
+runtime-id (RD-10 completo para TPU, puerta nativa para GPU). El gate nativo
+registra ahora la revisión Git verificada. Las mediciones se intercalan con
+orden rotado, resultados completos sincronizados y validados por muestra,
+referencia NumPy para forward y referencia JAX para gradientes.
+Se informa de tiempo de compilación, mediana/min/max, posiciones por segundo,
+speedup relativo, estimaciones del compilador y telemetría global acumulada.
+No confundir esta última con pico de memoria por kernel; el pico sigue sin
+medir y queda null. Pallas mantiene backward de referencia y no pasa a la
+selección automática aunque sea más rápido. Véase [guía](../guides/pallas-gpu-validation.md).
+La ejecución real y el perfilado aislado de memoria en TPU v5e/H100 son
+pendientes; pruebas CPU y sintéticas no certifican el acelerador. No se
+actualizan las dependencias, no se lanzan trabajos remotos.

@@ -93,6 +93,12 @@ class TestScanBenchmark(unittest.TestCase):
                 self.assertGreater(record["median_seconds"], 0)
             self.assertIn(report["selected"]["mode"], ("sequential", "chunked"))
             self.assertIsNone(report["peak_memory_bytes"])
+            self.assertIsNone(report["native_evidence"])
+            self.assertEqual(len(report["round_order"]), 3)
+            self.assertEqual(len({order[0] for order in report["round_order"]}), 3)
+            for record in report["measurements"]:
+                self.assertGreater(record["median_positions_per_second"], 0)
+                self.assertIn("compiler_memory", record)
 
 
 if __name__ == "__main__":

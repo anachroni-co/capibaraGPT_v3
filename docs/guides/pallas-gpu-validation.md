@@ -100,3 +100,44 @@ or cost estimate. Use only a permitted allocation. CPU CI tests the gate
 with synthetic process outputs; they do not prove TPU correctness. A passing
 result applies only to the exact tested environment and does not approve
 Pallas automatic selection, performance claims or a new dependency version.
+
+## Fase 4 — bounded XLA/Pallas comparison
+
+Run the native correctness gate again on the **same clean Git revision and
+exact runtime** as the benchmark: the native gate now records the verified
+revision. TPU uses the combined RD-10 report, GPU uses the stand-alone native
+gate report. A report produced on an older revision is not sufficient.
+The benchmark verifies device kind, versions, runtime-id and seven native
+results; for TPU it additionally checks all nine RD-10 process outputs.
+These are trusted local evidence files, not signed attestations.
+
+```sh
+python -m scripts.benchmark_scan_dispatch --runtime-id '<same-runtime-id>' --native-evidence rd10-v5e.json --length 128 --dim 128 --state-size 8 --dtype float32 --seed 0 --report scan-v5e-seed0.json
+```
+
+For H100 substitute the GPU correctness report and use the exact device kind
+and runtime identified by that report. Repeat with seeds 1 and 2, BF16,
+and progressively larger shapes within the workload and coefficient budgets,
+subject to authorized accelerator time. The CLI does not start cloud resources
+or remote jobs. Without native evidence the original XLA-only pilot remains
+available; no Pallas candidate is attempted.
+
+Each candidate uses identical synthetic inputs, mask/reset patterns and loss.
+Return full forward output, final state and all six gradients; use an
+independent NumPy forward oracle plus JAX sequential gradient parity.
+Validate every timed result outside its timed interval. Warm each compiled
+candidate, then rotate execution order per round and synchronize all leaves.
+Report raw samples, median/min/max latency, positions/s (not full-model
+tokens/s), speedup versus XLA sequential and compilation duration including
+lowering (possibly cached; not a cold compilation guarantee).
+Pallas uses the existing reference-replay VJP, not an accelerated native
+backward kernel. Reject compilation/execution/parity failures from timing
+summaries. Pallas is NEVER eligible for automatic profile selection.
+
+Report compiler buffer estimates (argument + output + temporary minus alias,
+when supported) and allocator snapshots before/after the campaign. Several
+compiled candidates are resident during round-robin timing, and allocator
+peaks are cumulative; these are not per-kernel hardware peak memory.
+`peak_memory_bytes` remains null. Real per-candidate peaks require isolated
+process profiling on the accelerator. No claim is made about overall model
+training throughput or energy. A GO for timing is not a GO for production.
