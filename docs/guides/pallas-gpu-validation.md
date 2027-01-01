@@ -211,3 +211,89 @@ whether the operator recorded the true loaded libraries or clock settings.
 It does not estimate full-model throughput or device peak memory. Native
 Pallas correctness, real hardware performance, isolated peak memory,
 end-to-end training trials and a separate promotion decision remain required.
+
+## Fase 7 — perfil distribuido v2 (un proceso, varios dispositivos)
+
+The original v1 single-device benchmark and selector remain unchanged in
+scope. V2 is a separate **synthetic data-parallel scan pilot**: 2–8 homogeneous
+local JAX devices, one process, fixed ordered `pmap` data axis, distinct
+per-device synthetic inputs, replicated FP32 A and exactly one shared A
+gradient pmean per scan invocation. Other gradients remain local. This is
+not model/tensor/sequence parallelism, an actual model optimizer, or
+multi-host training. Multi-process TPU slices and MN5 multi-node jobs are
+explicitly rejected; no distributed initialization or resource provisioning
+is performed. In particular, do not launch this on every worker of an
+existing multi-host allocation.
+
+The identity v2 includes all v1 shape, dtype, revision, versions, runtime
+configuration and protocol fields plus scheme, execution class, device
+count, process count, ordered device IDs/kinds, TPU coordinates/core when
+available, and global batch. The runtime ID must identify actual loaded
+driver/libtpu/flags and configuration; do not include credentials. CPU
+logical devices have execution class `cpu_simulated`; they are not TPU/GPU
+evidence. The workload is capped at 4,194,304 global B×L×D×N elements and
+the single-device scaling reference must fit the coefficient budget (not a
+total memory guarantee). Each report requires a clean tracked Git revision
+before and after the benchmark, exact exposed device count and full
+numerical parity: NumPy forward and final state plus single-device JAX
+vmap gradients and mean shared A gradient.
+
+Example for an **already authorized**, single-process H100 allocation with
+four local GPUs; use a fresh path for every output and identical flags
+across seeds. For a single-process TPU use `--platform tpu` and the actual
+2–8 exposed devices only. Do not initialize a multi-host allocation to try
+this pilot.
+
+```sh
+RUNTIME='<actual-driver-libtpu-flags-topology-config>'
+python -m scripts.benchmark_scan_distributed --platform gpu --expected-devices 4 --runtime-id "$RUNTIME" --batch-per-device 1 --length 128 --dim 128 --state-size 8 --chunks 16 32 64 --repetitions 5 --describe-target --report distributed-target.json
+for seed in 0 1 2; do
+  python -m scripts.benchmark_scan_distributed --platform gpu --expected-devices 4 --runtime-id "$RUNTIME" --batch-per-device 1 --length 128 --dim 128 --state-size 8 --chunks 16 32 64 --repetitions 5 --seed "$seed" --report "distributed-seed-$seed.json" || break
+done
+```
+
+For reproducible **CPU simulation only**, start a fresh process with
+`JAX_PLATFORMS=cpu XLA_FLAGS=--xla_force_host_platform_device_count=2` (or
+4) before importing JAX, and substitute `--platform cpu` and the matching
+device count. CI executes real JAX collectives on these logical devices;
+timing is not a GPU/TPU speed claim. The benchmark warms executables,
+rotates scan candidates and alternates the order of paired microbenchmarks.
+Every timed result is synchronized and revalidated outside the timed
+interval. Input placement, compilation, and host comparisons are outside
+timing.
+
+- Scan candidate timings compare distributed sequential/chunked XLA with the
+  same distributed reduction. Positions/s is global synthetic scan work,
+  not full-model tokens/s.
+- Fixed-global-workload scaling compares the identical sequential operation
+  and all outputs/gradients using one device (vmap, same logical replica
+  inputs) versus all local devices (pmap with mean A gradient). The paired
+  speedup is single/multi latency and efficiency is speedup/device count.
+  This measures a synthetic strong-scaling comparison, not a training step.
+- The separate FP32 pmean microbenchmark compares synchronized collective
+  plus local increment with local increment only; both results are checked.
+  Logical payload per device is 4×D×N bytes. Timings include dispatch and
+  synchronization; neither their difference nor payload size is a measured
+  network traffic, bandwidth or pure transport cost.
+- Compiler buffer estimates are those of the pmap executable where reported
+  (aggregation semantics depend on backend). Each actual device's allocator
+  counters before/after are recorded when available. They may be cumulative
+  and include several compiled executables, not isolated physical peak
+  memory; `peak_memory_bytes` remains null. Real per-candidate peaks require
+  separate isolated accelerator profiling.
+
+Transfer reviewed reports to the CPU control plane and use the same
+`python -m scan_profiles.cli --db /path/to/control.sqlite import ...` and
+`recommend distributed-target.json` commands as v1. The same SQLite
+catalog uses a separate versioned v2 table; no v1 profile can be reused for
+a v2 target, or across device layouts. Require three distinct complete seeds
+and ≥5% improvement versus the distributed sequential baseline in each
+seed to recommend a chunked plan. Only then expose the paired seed-median
+communication/strong-scaling summaries. Invalid topology, partial paired
+samples, parity errors, mismatched arithmetic summaries, fake peak claims
+or missing allocator identities are rejected; actual unavailable counters
+are null. Existing v1 records are untouched. Training Studio reads v2 in
+standalone mode; its observed MN5 runtime can now match the four-device
+count but it lacks exact loaded identity, ordered topology and effective
+scan D/N. An attempt-bound recommendation remains blocked. Never activate
+Pallas or change any training runtime based on these reports.

@@ -203,3 +203,42 @@ Pendiente: campaña física autorizada TPU v5e/H100, medición aislada de
 memoria, alcance y protocolo multi-dispositivo, evidencia de driver y
 dimensiones efectivas del kernel, evaluación de entrenamiento completo y
 puerta de promoción explícita. Sin envío de trabajos ni cambios de runtime.
+
+### Fase 7 — perfiles XLA multidispositivo y comunicación
+
+Cierre fase 6 para `361bb37`: [núcleo numérico](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53128713139)
+155 passed, 14 nativos omitidos, 45 subtests;
+[Python](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53128713158)
+1425 passed, 137 skipped, 73 subtests;
+[HPC](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53128713203),
+[Phoenix](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53128713167),
+[paquete Linux](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53128713257)
+y [docs](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53128713126)
+completados correctamente.
+
+Se añade el protocolo v2 al catálogo SQLite existente, aislando las tablas
+y claves de v1/v2. Piloto acotado: 2–8 dispositivos homogéneos de un solo
+proceso, orden y coordenadas TPU cuando estén disponibles, batch global,
+revisión y runtime exactos. El benchmark usa pmap data-parallel de XLA,
+con A replicada FP32 y pmean de ese gradiente, no la totalidad del modelo.
+Compara forward/estado con NumPy y los seis gradientes con referencia JAX
+vmap de un dispositivo. Mide latencia distribuida, reducción colectiva
+frente a control local, y escalabilidad sintética con carga global fija
+(uno frente a N), alternando órdenes y verificando cada muestra. Distingue
+la carga lógica de comunicación del tráfico físico. Conserva estimaciones
+del compilador y telemetría de asignadores cuando esté disponible; nunca
+declara picos físicos no medidos. Selección offline con la misma política
+de tres semillas y mejora pareada del 5%; sin Pallas ni cambio de runtime.
+
+Training Studio muestra v2, comunicación y escalabilidad solo para un
+objetivo exacto con evidencia suficiente. La observación de cuatro GPU MN5
+puede coincidir en conteo pero no identifica driver/libtpu/flags, orden
+de dispositivos y dimensiones efectivas del scan; asociación a intento
+sigue bloqueada. Pruebas programadas en CI de 2 y 4 CPU lógicas, no
+mediciones físicas. Véase [guía del piloto](../guides/pallas-gpu-validation.md#fase-7--perfil-distribuido-v2-un-proceso-varios-dispositivos).
+
+Pendiente: medición física con asignaciones autorizadas de TPU/H100,
+memoria aislada por candidato, definición de identidad multi-host y
+protocolo colectivo global coordinado, procedencia exacta del kernel en
+entrenamiento real y puerta de promoción. No se envían jobs ni se
+fusiona main.

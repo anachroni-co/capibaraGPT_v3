@@ -12,6 +12,10 @@ from dataclasses import asdict, fields
 from math import isfinite
 from statistics import median
 
+from scan_profiles.distributed import (
+    DISTRIBUTED_SCHEMA_VERSION, validate_distributed_target, validate_distributed_report,
+    summarize_distributed,
+)
 from scan_profiles.policy import (
     ScanCapabilities, ScanMeasurement, ScanProfileKey, plan_scan, select_profiled_scan,
 )
@@ -74,6 +78,12 @@ def runtime_identity(runtime_id, versions):
 
 
 def validate_target(target):
+    if isinstance(target, dict) and target.get("schema_version") == DISTRIBUTED_SCHEMA_VERSION:
+        return validate_distributed_target(target)
+    return _validate_single_target(target)
+
+
+def _validate_single_target(target):
     _exact(target, ("schema_version", "key", "environment", "coefficient_budget",
                     "requested_chunks", "repetitions"))
     if type(target["schema_version"]) is not int or target["schema_version"] != SCHEMA_VERSION:
@@ -158,6 +168,8 @@ def validate_report(report):
             if not _positive_number(value) or value != expected:
                 raise ValueError("Timing summary does not match raw samples")
         timings[plan] = med
+    if target["schema_version"] == DISTRIBUTED_SCHEMA_VERSION:
+        validate_distributed_report(report, target, key)
     return target, seed, timings
 
 
@@ -177,46 +189,54 @@ def compiler_estimated_data_bytes(record):
     return estimate if type(claimed) is int and claimed == estimate <= 2**63 - 1 else None
 
 
+_TABLES = {SCHEMA_VERSION: "scan_profile_reports_v1",
+           DISTRIBUTED_SCHEMA_VERSION: "scan_profile_reports_v2"}
+
+
 class ScanProfileCatalog:
     """Append-only evidence; may share the existing control-plane SQLite file."""
 
     def __init__(self, path):
         self.path = str(path)
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("""CREATE TABLE IF NOT EXISTS scan_profile_reports_v1 (
-                target TEXT NOT NULL, seed INTEGER NOT NULL,
-                sha256 TEXT NOT NULL UNIQUE, report BLOB NOT NULL,
-                PRIMARY KEY (target, seed))""")
+            for table in _TABLES.values():
+                db.execute(f"""CREATE TABLE IF NOT EXISTS {table} (
+                    target TEXT NOT NULL, seed INTEGER NOT NULL,
+                    sha256 TEXT NOT NULL UNIQUE, report BLOB NOT NULL,
+                    PRIMARY KEY (target, seed))""")
 
     def import_report(self, raw):
         target, seed, _ = validate_report(read_json(raw))
         encoded = canonical(target)
+        table = _TABLES[target["schema_version"]]
         digest = hashlib.sha256(raw).hexdigest()
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
-                "SELECT sha256, report FROM scan_profile_reports_v1 WHERE target=? AND seed=?",
+                f"SELECT sha256, report FROM {table} WHERE target=? AND seed=?",
                 (encoded, seed)).fetchone()
             if existing is not None:
                 if existing == (digest, raw):
                     return False
                 raise ValueError("Conflicting evidence for seed; no overwrite")
-            count = db.execute("SELECT COUNT(*) FROM scan_profile_reports_v1 WHERE target=?",
+            count = db.execute(f"SELECT COUNT(*) FROM {table} WHERE target=?",
                                (encoded,)).fetchone()[0]
             if count >= MAX_SEEDS:
                 raise ValueError("Seed limit reached for target")
-            db.execute("INSERT INTO scan_profile_reports_v1 VALUES (?,?,?,?)",
+            db.execute(f"INSERT INTO {table} VALUES (?,?,?,?)",
                        (encoded, seed, digest, raw))
         return True
 
     def recommend(self, target):
         key, caps, plans = validate_target(target)
         encoded = canonical(target)
+        table = _TABLES[target["schema_version"]]
+        distributed = target["schema_version"] == DISTRIBUTED_SCHEMA_VERSION
         with closing(sqlite3.connect(self.path)) as db:
             rows = db.execute(
-                "SELECT seed, sha256, report FROM scan_profile_reports_v1 WHERE target=? ORDER BY seed",
+                f"SELECT seed, sha256, report FROM {table} WHERE target=? ORDER BY seed",
                 (encoded,)).fetchall()
-        paired, digests, memory = {}, [], {}
+        paired, digests, memory, distributed_evidence = {}, [], {}, []
         if len(rows) > MAX_SEEDS:
             raise ValueError("Corrupt catalog: seed limit exceeded")
         for seed, digest, raw in rows:
@@ -230,6 +250,8 @@ class ScanProfileCatalog:
             memory[seed] = {plan: compiler_estimated_data_bytes(record)
                             for plan, record in zip(plans, report["measurements"])}
             digests.append(digest)
+            if distributed:
+                distributed_evidence.append(validate_distributed_report(report, target, key))
         baseline = plans[0]
         measurements, candidates = [], []
         sufficient = len(paired) >= MIN_SEEDS
@@ -252,6 +274,10 @@ class ScanProfileCatalog:
                                         measurements=measurements)
         reason = ("insufficient_seeds" if not sufficient else
                   "consistent_improvement" if selected != baseline else "no_consistent_improvement")
-        return dict(schema_version=SCHEMA_VERSION, target=target, selected=asdict(selected),
-                    reason=reason, seeds=list(paired), evidence_sha256=digests,
-                    candidates=candidates, scope="offline XLA recommendation only")
+        result = dict(schema_version=target["schema_version"], target=target, selected=asdict(selected),
+                      reason=reason, seeds=list(paired), evidence_sha256=digests,
+                      candidates=candidates, scope="offline XLA recommendation only")
+        if distributed:
+            result["scope"] = "offline single-process multi-device XLA recommendation only"
+            result["distributed"] = summarize_distributed(target, distributed_evidence) if sufficient else None
+        return result

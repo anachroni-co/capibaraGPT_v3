@@ -660,17 +660,19 @@ defmodule TrainingStudioWeb.DashboardLive do
   defp scan_reason("no_consistent_improvement"), do: "Sin mejora consistente; XLA secuencial"
   defp scan_reason("no_confirmed_attempt"), do: "Sin recibo confirmado del intento"
   defp scan_reason("no_runtime_observation"), do: "Sin observación local del runtime"
-  defp scan_reason("topology_mismatch"), do: "Topología incompatible con el piloto de un dispositivo"
+  defp scan_reason("topology_mismatch"), do: "Topología incompatible con el objetivo experimental"
   defp scan_reason("accelerator_mismatch"), do: "Acelerador incompatible"
   defp scan_reason("source_mismatch"), do: "Revisión Git incompatible o no limpia"
   defp scan_reason("compiler_mismatch"), do: "Versiones JAX/jaxlib incompatibles"
   defp scan_reason("workload_mismatch"), do: "Batch, contexto o precisión incompatibles"
-  defp scan_reason("exact_runtime_and_scan_shape_not_observed"), do: "Runtime exacto y dimensiones internas del scan no observados"
+  defp scan_reason("exact_runtime_and_scan_shape_not_observed"), do: "Runtime exacto, orden de dispositivos y dimensiones internas del scan no observados"
   defp scan_reason(_), do: "Identidad no verificada"
   defp scan_ms(value) when is_number(value), do: :erlang.float_to_binary(value * 1000.0, decimals: 4)
   defp scan_ms(_), do: "N/D"
   defp scan_ratio(value) when is_number(value), do: :erlang.float_to_binary(value * 100.0, decimals: 1) <> "%"
   defp scan_ratio(_), do: "N/D"
+  defp scan_factor(value) when is_number(value), do: :erlang.float_to_binary(value * 1.0, decimals: 2) <> "×"
+  defp scan_factor(_), do: "N/D"
   defp scan_memory(%{"min" => low, "max" => high}), do: "#{low}–#{high}"
   defp scan_memory(_), do: "N/D"
 
@@ -985,6 +987,10 @@ defmodule TrainingStudioWeb.DashboardLive do
           <p>Objetivo: <%= @scan_result["target"]["environment"]["device_kind"] %> · <%= @scan_result["target"]["key"]["dtype"] %> · batch <%= @scan_result["target"]["key"]["batch"] %> · contexto <%= @scan_result["target"]["key"]["length"] %> · D <%= @scan_result["target"]["key"]["dim"] %> · N <%= @scan_result["target"]["key"]["state_size"] %></p>
           <p>Revisión: <code><%= @scan_result["target"]["environment"]["revision"] %></code></p>
           <p>Presupuesto de coeficientes: <%= @scan_result["target"]["coefficient_budget"] %> bytes</p>
+          <div :if={@scan_result["target"]["topology"]}>
+            <p>Topología: <%= @scan_result["target"]["topology"]["global_device_count"] %> dispositivos · batch global <%= @scan_result["target"]["topology"]["global_batch"] %> · <%= @scan_result["target"]["topology"]["execution_class"] %></p>
+            <p :if={@scan_result["target"]["topology"]["execution_class"] == "cpu_simulated"}>Dispositivos CPU lógicos: simulación, no aceleradores físicos.</p>
+          </div>
           <div :if={@scan_result["compatibility"]["status"] == "blocked"}>
             <p role="alert">Sin recomendación para el intento <%= @scan_result["attempt"]["number"] %>.</p>
             <ul><li :for={reason <- @scan_result["compatibility"]["reasons"]}><%= scan_reason(reason) %></li></ul>
@@ -1008,6 +1014,13 @@ defmodule TrainingStudioWeb.DashboardLive do
                   </tr>
                 </tbody>
               </table>
+            </div>
+            <div :if={@scan_result["recommendation"]["distributed"]} id="scan-distributed-results">
+              <h4>Comparación multidispositivo · carga global fija</h4>
+              <p>Un dispositivo: <%= scan_ms(@scan_result["recommendation"]["distributed"]["single_device_median_seed_seconds"]) %> ms · varios: <%= scan_ms(@scan_result["recommendation"]["distributed"]["multi_device_median_seed_seconds"]) %> ms</p>
+              <p>Speedup pareado: <%= scan_factor(@scan_result["recommendation"]["distributed"]["median_paired_speedup"]) %> · eficiencia: <%= scan_ratio(@scan_result["recommendation"]["distributed"]["median_paired_efficiency"]) %></p>
+              <p>Colectivo pmean: <%= scan_ms(@scan_result["recommendation"]["distributed"]["collective_median_seed_seconds"]) %> ms · control local: <%= scan_ms(@scan_result["recommendation"]["distributed"]["local_control_median_seed_seconds"]) %> ms · carga lógica: <%= @scan_result["recommendation"]["distributed"]["logical_payload_bytes_per_device"] %> bytes por dispositivo</p>
+              <p>Microbenchmark sintético, no velocidad de entrenamiento ni tráfico físico de red.</p>
             </div>
             <details :if={@scan_result["recommendation"]["evidence_sha256"] != []}>
               <summary>Evidencia SHA-256 por semilla</summary>

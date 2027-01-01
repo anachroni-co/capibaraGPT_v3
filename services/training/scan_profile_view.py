@@ -57,7 +57,8 @@ def compare_attempt(target, binding, store, runtime_evidence):
     source, runtime, spec = record["source"], record["runtime"], record["specification"]
     env, key = target["environment"], target["key"]
     reasons = []
-    if (runtime["process_count"], runtime["local_devices"], runtime["global_devices"]) != (1, 1, 1):
+    expected_topology = (env["process_count"], env["device_count"], env["device_count"])
+    if (runtime["process_count"], runtime["local_devices"], runtime["global_devices"]) != expected_topology:
         reasons.append("topology_mismatch")
     if runtime["platform"] != env["platform"] or runtime["device_kinds"] != [env["device_kind"]]:
         reasons.append("accelerator_mismatch")
@@ -68,7 +69,7 @@ def compare_attempt(target, binding, store, runtime_evidence):
     if (spec["batch_per_device"] != key["batch"] or spec["seq_len"] != key["length"]
             or {"bf16": "bfloat16", "fp32": "float32"}[spec["precision"]] != key["dtype"]):
         reasons.append("workload_mismatch")
-    # RuntimeRecord v1/v1.1 cannot identify driver/flags/libtpu or scan D/N.
+    # RuntimeRecord v1/v1.1 cannot identify driver/flags/libtpu, ordered devices or scan D/N.
     # No positive attempt-level recommendation is possible on partial evidence.
     if not reasons:
         reasons.append("exact_runtime_and_scan_shape_not_observed")

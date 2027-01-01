@@ -60,3 +60,17 @@ and no cost or throughput improvement is certified. The UI is local to the
 experimental branch and is not deployed to users. Remaining gates: real
 TPU/GPU reports, isolated hardware peak memory, multi-device profiling and
 an explicit review of provenance and training-level integration.
+
+### Phase 7 — v2 local multi-device evidence
+
+The same local lookup accepts v2 targets from the
+[distributed pilot](pallas-gpu-validation.md#fase-7--perfil-distribuido-v2-un-proceso-varios-dispositivos).
+It displays device count, global batch, simulation/hardware class and, after
+three complete seeds, paired strong-scaling and pmean/control timing.
+These are synthetic scan observations, not end-to-end training speed or
+network bandwidth. The controller does not infer a match from device count:
+four-device MN5 evidence may match the count, but ordered topology, loaded
+runtime configuration and effective scan dimensions remain unobserved by the
+current attempt provenance. The attempt-bound lookup still returns no
+recommendation. Version 1 lookup, offline operation and explicit report
+import continue unchanged.

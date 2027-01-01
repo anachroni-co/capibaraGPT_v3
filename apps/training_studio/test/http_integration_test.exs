@@ -51,6 +51,14 @@ defmodule TrainingStudioWeb.HttpIntegrationTest do
     assert has_element?(view, "#scan-profile-recommendation td", "330–330")
     assert has_element?(view, "#scan-profile-recommendation summary", "Evidencia SHA-256 por semilla")
     refute result =~ token
+    multid = %{target | schema_version: 2, environment: %{target.environment | device_count: 2}}
+      |> Map.put(:topology, %{scheme: "pmap_data_parallel_shared_a_fp32", execution_class: "gpu_hardware",
+        axis: "data", local_device_count: 2, global_device_count: 2, global_batch: 2,
+        devices: Enum.map(0..1, &%{id: &1, process_index: 0, device_kind: "CI simulated GPU", coords: nil, core_on_chip: nil})})
+    html = view |> form("#scan-profile-form", target_json: Jason.encode!(multid), attempt_number: "") |> render_submit()
+    assert html =~ "Comparación multidispositivo · carga global fija"
+    assert html =~ "Speedup pareado: 2.00×"
+    assert has_element?(view, "#scan-distributed-results")
     render_change(view, "scan_profile_edit", %{"target_json" => target_json, "attempt_number" => ""})
     refute has_element?(view, "#scan-profile-result")
     assert render_click(view, "budget") =~ "Disponible para reservar: 8.00 GPU-h"

@@ -15,6 +15,7 @@ from services.training.native_inputs import NativeInputs
 from services.training.hpc_profile_view import HPCProfileView, _CANDIDATE_PACKAGES
 from scan_profiles.catalog import ScanProfileCatalog, runtime_identity, validate_target
 from scan_profiles.policy import ScanProfileKey
+from scan_profiles.distributed import SCHEME, paired_order
 
 
 class SimulatedProvider:
@@ -96,6 +97,26 @@ def seed_scan_profiles(db):
         report = dict(profile_target=target, key=target["key"], seed=seed, coefficient_budget=4096,
                       tolerance=2e-5, native_evidence=None, peak_memory_bytes=None, measurements=rows,
                       round_order=[labels[i:] + labels[:i] for i in range(3)])
+        catalog.import_report(json.dumps(report).encode())
+    distributed = dict(target, schema_version=2, environment={**env, "device_count": 2},
+                       topology=dict(scheme=SCHEME, execution_class="gpu_hardware", axis="data",
+                                     local_device_count=2, global_device_count=2, global_batch=2,
+                                     devices=[dict(id=i, process_index=0, device_kind=env["device_kind"],
+                                                   coords=None, core_on_chip=None) for i in range(2)]))
+    def pair(first, second, a, b):
+        return dict(validated=True, round_order=paired_order(first, second, 3),
+                    series={first: dict(seconds=[a] * 3, median_seconds=a),
+                            second: dict(seconds=[b] * 3, median_seconds=b)})
+    for seed in range(3):
+        report = dict(profile_target=distributed, key=target["key"], seed=seed, coefficient_budget=4096,
+                      tolerance=2e-5, native_evidence=None, peak_memory_bytes=None, measurements=rows,
+                      round_order=[labels[i:] + labels[:i] for i in range(3)],
+                      collective=dict(logical_payload_bytes_per_device=128,
+                                      pair=pair("pmean", "local_control", .1, .05)),
+                      scaling=dict(global_batch=2, reference_device_id=0,
+                                   pair=pair("single_device_vmap", "multi_device_pmap", 2., 1.)),
+                      allocator_before=[dict(device_id=i, stats=None) for i in range(2)],
+                      allocator_after=[dict(device_id=i, stats=None) for i in range(2)])
         catalog.import_report(json.dumps(report).encode())
     return catalog
 

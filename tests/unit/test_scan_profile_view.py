@@ -173,6 +173,25 @@ class TestScanProfileView(unittest.TestCase):
         self.provider.submit.assert_not_called()
         self.provider.runtime_provenance.assert_not_called()
 
+    def test_v2_four_device_attempt_still_requires_exact_observation(self):
+        from scan_profiles.distributed import SCHEME
+        t = copy.deepcopy(self.t)
+        t["schema_version"] = 2
+        t["environment"]["device_count"] = 4
+        t["topology"] = dict(scheme=SCHEME, execution_class="gpu_hardware", axis="data",
+                             local_device_count=4, global_device_count=4, global_batch=4,
+                             devices=[dict(id=i, process_index=0, device_kind="NVIDIA H100",
+                                           coords=None, core_on_chip=None) for i in range(4)])
+        standalone = self.lookup(t).json()
+        self.assertEqual(standalone["recommendation"]["schema_version"], 2)
+        self.assertEqual(standalone["recommendation"]["reason"], "insufficient_seeds")
+        actual = self.attempt(observe=True)
+        result = self.lookup(t, attempt=actual).json()
+        self.assertEqual(result["compatibility"]["reasons"], ["exact_runtime_and_scan_shape_not_observed"])
+        self.assertIsNone(result["recommendation"])
+        self.provider.submit.assert_not_called()
+        self.provider.runtime_provenance.assert_not_called()
+
     def test_partial_identity_never_promoted(self):
         binding = self.attempt()
         record = observed_record(ExperimentRequest(dataset_id="corpus").model_dump(), devices=1)
