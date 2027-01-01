@@ -297,3 +297,76 @@ standalone mode; its observed MN5 runtime can now match the four-device
 count but it lacks exact loaded identity, ordered topology and effective
 scan D/N. An attempt-bound recommendation remains blocked. Never activate
 Pallas or change any training runtime based on these reports.
+
+### Fase 8 — diagnóstico coordinado multiproceso
+
+El piloto `scripts.benchmark_scan_multihost` admite 2–4 procesos con 1–4
+dispositivos homogéneos por proceso, hasta 16 en total. Cada proceso debe
+ver el mismo inventario global ordenado por rank, revisión Git limpia,
+versiones, identidad declarada del runtime, dimensiones, presupuesto y
+candidatos. Un rendezvous JAX comprueba el SHA-256 de campaña/objetivo/semilla
+mediante all-gather y verifica el índice global y la suma colectiva de
+todos los índices (más uno), antes de ejecutar el scan.
+
+Por candidato se comprueba forward/estado contra NumPy y los seis
+gradientes contra una referencia JAX vmap secuencial de trabajo global
+fijo en un dispositivo local de cada proceso. A es compartida y su
+gradiente se reduce en FP32 mediante pmean global; los otros gradientes
+son locales. Cada muestra se sincroniza previamente fuera del intervalo
+y se comprueba numéricamente después. Los tiempos incluyen la ejecución
+y sincronización local del resultado, no el rendezvous previo o la
+validación posterior. No miden latencia pura de red ni picos de memoria.
+La latencia diagnóstica global se calcula como la mediana de los máximos
+de rank por repetición, **no** el máximo o promedio de las medianas.
+La referencia global y el presupuesto de coeficientes están acotados.
+
+Prueba local, CPU lógica (JAX 0.4.38, Gloo, dos procesos independientes):
+
+```bash
+python -m scripts.benchmark_scan_multihost local \
+  --runtime-id local-cpu-jax-0.4.38 --report /tmp/scan-mh.json
+python -m scripts.benchmark_scan_multihost import \
+  --db /tmp/studio.sqlite /tmp/scan-mh.json
+```
+
+El orquestador local limita tiempo y termina ambos procesos ante fallo;
+no acepta resultados parciales. La CI ejecuta este caso de forma
+separada, no equivale a varios nodos físicos.
+
+Para un piloto físico futuro autorizado, el lanzador de la asignación
+existente debe iniciar un trabajador por rank, usando los mismos
+parámetros y un coordinador alcanzable, rank único y ruta de informe
+individual nueva. No se asignan recursos desde este script. Ejemplo
+**dentro de una asignación existente**, tras fijar los valores reales
+de las variables y validar visibilidad/localidad:
+
+```bash
+python -m scripts.benchmark_scan_multihost worker \
+  --platform "$PLATFORM" --process-count "$WORLD_SIZE" --rank "$RANK" \
+  --local-devices "$LOCAL_DEVICES" --coordinator "$COORDINATOR" \
+  --campaign "$CAMPAIGN_HEX32" --runtime-id "$RUNTIME_ID" \
+  --report "$OUTPUT_DIR/rank-$RANK.json"
+# Fuera del trabajador, únicamente tras el éxito de todos los ranks:
+python -m scripts.benchmark_scan_multihost assemble \
+  --report /tmp/scan-mh.json "$OUTPUT_DIR"/rank-*.json
+```
+
+La inicialización tiene timeout acotado. Para hardware, el scheduler
+externo debe imponer un límite total y cancelar el grupo entero si falla
+un rank; no hay un lanzador remoto automático. No reutilizar informes
+de trabajos anteriores ni coordinadores ajenos. El agregador rechaza
+ranks faltantes, duplicados, mezclados, inconsistentes o sin todas las
+muestras y pruebas de paridad, conserva los bytes UTF-8 y SHA-256 de cada
+rank y reconstruye los campos derivados antes de importar. El registro
+`scan_multihost_evidence_v1` comparte el archivo SQLite, no las tablas
+de perfiles v1/v2. No se sobrescribe una campaña; un mismo informe es
+idempotente. El hash detecta corrupción y mezcla de evidencias locales
+de confianza; no acredita identidad física ni firma los datos.
+
+Este protocolo es **solo diagnóstico**: no recomienda un plan, no
+modifica el runtime, no activa Pallas ni admite un objetivo multi-host
+en la API de recomendación v1/v2. Quedan pendientes la campaña física
+con autorización, evidencia de driver/flags/libtpu y dimensiones del
+kernel de entrenamiento, validación de memoria aislada y del modelo
+completo, tres semillas y puerta explícita de promoción. Las mejoras de
+tiempo de CPU simulada no son extrapolables a TPU/H100.

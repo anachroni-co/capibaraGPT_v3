@@ -74,3 +74,15 @@ runtime configuration and effective scan dimensions remain unobserved by the
 current attempt provenance. The attempt-bound lookup still returns no
 recommendation. Version 1 lookup, offline operation and explicit report
 import continue unchanged.
+
+### Coordinated multi-process diagnostics (phase 8)
+
+The same local control-plane SQLite file can store complete, reviewed rank
+campaigns in a dedicated `scan_multihost_evidence_v1` table via
+`scripts.benchmark_scan_multihost import`. This is a separate diagnostic
+contract: rank evidence is reconstructed and hashes verified before import
+and on read; no candidate is selected and no runtime attempt is bound to
+it. Existing v1/v2 recommendation endpoints and dashboard are unchanged.
+The two-process CPU CI only verifies JAX collective coordination and
+synthetic numerical parity; MN5/TPU hardware execution is pending.
+See the [coordinated pilot guide](pallas-gpu-validation.md#fase-8--diagnóstico-coordinado-multiproceso).

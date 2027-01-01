@@ -17,6 +17,8 @@ on:
       - 'tests/unit/test_scan_profiles.py'
       - 'scripts/benchmark_scan_dispatch.py'
       - 'scripts/benchmark_scan_distributed.py'
+      - 'scripts/benchmark_scan_multihost.py'
+      - 'tests/unit/test_scan_multihost.py'
       - 'tests/unit/test_scan_distributed.py'
       - 'tests/unit/test_scan_benchmark_protocol.py'
       - 'models/scan_profile_catalog.py'
@@ -62,3 +64,32 @@ jobs:
           for devices in 2 4; do
             JAX_PLATFORMS=cpu XLA_FLAGS="--xla_force_host_platform_device_count=$devices" python -m pytest -o addopts='' tests/unit/test_scan_distributed.py -v || exit 1
           done
+
+  multihost:
+    name: Coordinated multi-process CPU diagnostic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - run: pip install 'jax[cpu]==0.4.38' 'flax==0.10.2' 'optax==0.2.4' pytest
+      - run: python -m pytest -o addopts='' tests/unit/test_scan_multihost.py -v
+      - name: Two real JAX processes on one CPU host (not physical multi-host evidence)
+        run: |
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          python -m scripts.benchmark_scan_multihost local --runtime-id ci-logical-cpu-jax-0.4.38 --report "$tmp/report.json"
+          python -m scripts.benchmark_scan_multihost import --db "$tmp/control.sqlite" "$tmp/report.json"
+          python - "$tmp/report.json" "$tmp/control.sqlite" <<'PYTHON'
+          import sys
+          from pathlib import Path
+          from scan_profiles.multihost import MultiHostEvidenceCatalog, validate_aggregate
+          report = validate_aggregate(Path(sys.argv[1]).read_bytes())
+          assert MultiHostEvidenceCatalog(sys.argv[2]).get(report["campaign"]) == report
+          assert report["target"]["environment"]["process_count"] == 2
+          assert report["target"]["topology"]["execution_class"] == "cpu_simulated"
+          assert report["recommendation"] is None
+          print("Validated two ranks, all XLA candidates, six gradients and collective consensus; diagnostic only.")
+          PYTHON

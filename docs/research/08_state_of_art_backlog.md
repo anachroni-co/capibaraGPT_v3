@@ -242,3 +242,30 @@ memoria aislada por candidato, definición de identidad multi-host y
 protocolo colectivo global coordinado, procedencia exacta del kernel en
 entrenamiento real y puerta de promoción. No se envían jobs ni se
 fusiona main.
+
+### Fase 8 — diagnóstico multi-host y evidencia por rank
+
+Cierre fase 7 para `79bdec1`: [núcleo numérico](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53132196711)
+155 passed, 14 nativos omitidos, 45 subtests; 5/5 pruebas de protocolo y
+JAX por cada configuración de 2 y 4 CPU lógicas.
+[Python](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53132196720)
+1430 passed, 138 skipped, 97 subtests.
+[HPC](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53132196785),
+[Phoenix](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53132196774),
+[paquete Linux](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53132196718)
+y [docs](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53132196768) en verde.
+
+Se incorpora el piloto multiproceso acotado (2–4 ranks, hasta 16 dispositivos)
+con consenso global del objetivo y reducción FP32, comparación por rank con
+NumPy y los seis gradientes de la referencia global JAX. Se agregan solo
+campañas completas, preservando los informes originales y sus hashes. La
+latencia de la campaña se reconstruye usando el rank más lento por
+repetición. SQLite conserva un contrato diagnóstico separado y no permite
+que estos resultados recomienden perfiles v1/v2. Nueva puerta CI con dos
+procesos JAX CPU reales en un mismo host, sin inferir resultados físicos.
+Véase [protocolo y limitaciones](../guides/pallas-gpu-validation.md#fase-8--diagnóstico-coordinado-multiproceso).
+
+Pendiente: validación física en asignaciones ya autorizadas, watch-dog
+del scheduler para todos los ranks, identidad del runtime del modelo y
+evidencia de memoria, protocolo de tres semillas y promoción explícita.
+No se crean asignaciones, no se activa Pallas ni se fusiona main.
