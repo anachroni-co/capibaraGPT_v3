@@ -91,3 +91,24 @@ exige siete casos nativos por backend sin skips ni xfails y guarda evidencia JSO
 CI CPU de esta ampliación pendiente; RD-10 requiere todavía repro original en
 TPU v5e y verificación del entorno real. No se ha actualizado JAX/libtpu ni lanzado
 ninguna tarea remota; Pallas automático permanece deshabilitado.
+
+### Fase 3 — RD-10, puerta reproducible de TPU v5e
+
+Fase 2: [CI numérico a291a7e](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53124494489),
+130 passed, 14 skipped (7 nativos TPU y 7 GPU), 8 subtests passed.
+[CI Python](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53124494345)
+y [docs](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53124494588)
+completados correctamente.
+
+Se prepara `scripts/validate_rd10.py`: identificación de un TPU v5e real,
+revisión Git limpia, hash del reproducer original de JAX #43652, tres
+repeticiones por modo con identidad y valores numéricos comprobados,
+y, solo después de nueve resultados correctos, los siete casos nativos
+de Capibara sobre el mismo entorno. Genera evidencia JSON sin sobrescribir
+resultados anteriores. Véase [guía](../guides/pallas-gpu-validation.md).
+La fuente original no se incorpora al repositorio ni se descarga automáticamente.
+Los tests de la puerta usan salidas ficticias de procesos y no reproducen
+la incidencia; verificar localmente el código fuente antes de ejecutarlo.
+No hay TPU ni gcloud en el entorno de desarrollo actual: **NO-GO para activar
+Pallas**, pendiente de acceso a una asignación real y del informe nativo.
+No se instalan dependencias ni se hacen cambios en el runtime estable.
