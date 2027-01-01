@@ -135,3 +135,9 @@ selección automática aunque sea más rápido. Véase [guía](../guides/pallas-
 La ejecución real y el perfilado aislado de memoria en TPU v5e/H100 son
 pendientes; pruebas CPU y sintéticas no certifican el acelerador. No se
 actualizan las dependencias, no se lanzan trabajos remotos.
+
+Corrección durante fase 4: el [CI Python de 5511d8b](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53125557836)
+falló en el escáner de seguridad que detectó el lector de literales Python
+de RD-10 (1401 passed, 1 failed, 137 skipped). Se sustituye por un parser
+estricto de tres claves de versión sin evaluación de expresiones y con tests
+de valores duplicados, desconocidos y malformados. No se altera el escáner.

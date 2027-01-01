@@ -1,6 +1,5 @@
 """Reproduce JAX #43652 and require Capibara native TPU correctness, offline."""
 import argparse
-import ast
 import hashlib
 import json
 import re
@@ -88,6 +87,21 @@ def parse_preflight(result):
     return data
 
 
+def parse_versions(text):
+    """Parse only the fixed three-key, single-quoted version mapping printed upstream."""
+    if not text.startswith("{") or not text.endswith("}"):
+        raise ValueError("Malformed version map")
+    values = {}
+    for entry in text[1:-1].split(","):
+        match = re.fullmatch(r"\s*'(jax|jaxlib|libtpu)'\s*:\s*'([A-Za-z0-9._+!-]+)'\s*", entry)
+        if match is None or match.group(1) in values:
+            raise ValueError("Unexpected or duplicate version entry")
+        values[match.group(1)] = match.group(2)
+    if set(values) != {"jax", "jaxlib", "libtpu"}:
+        raise ValueError("Incomplete version map")
+    return values
+
+
 def classify_repro(result, mode, versions):
     """Match identity AND exact published numerical outputs; not exit code alone."""
     if not completed_ok(result) or mode not in MODES:
@@ -98,8 +112,8 @@ def classify_repro(result, mode, versions):
         return "error"
     header = headers[0]
     try:
-        reported = ast.literal_eval(header.group(1))
-    except (ValueError, SyntaxError):
+        reported = parse_versions(header.group(1))
+    except ValueError:
         return "error"
     flags = "int32" if mode == "native_int32" else "bool"
     if (reported != versions or header.group(2) != DEVICE_KIND or header.group(3) != flags

@@ -48,6 +48,15 @@ class TestRD10Gate(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     rd.source_bytes(path)
 
+    def test_version_parser_strict_three_key_mapping(self):
+        self.assertEqual(rd.parse_versions(repr(VERSIONS)), VERSIONS)
+        for value in ("{'jax': 'x', 'jax': 'y', 'jaxlib': 'x', 'libtpu': 'x'}",
+                      "{'jax': 'x', 'jaxlib': 'x', 'libtpu': 'x', 'extra': 'x'}",
+                      "{'jax': 'x', 'jaxlib': 'x', 'libtpu': None}",
+                      "{'jax': fn(), 'jaxlib': 'x', 'libtpu': 'x'}"):
+            with self.assertRaises(ValueError):
+                rd.parse_versions(value)
+
     def test_exact_published_outputs(self):
         for mode in rd.MODES:
             self.assertEqual(rd.classify_repro(repro_result(mode), mode, VERSIONS), "pass")
