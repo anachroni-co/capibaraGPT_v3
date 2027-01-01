@@ -3,7 +3,8 @@ from dataclasses import asdict
 import logging
 from collections import OrderedDict
 from threading import Lock
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from starlette.concurrency import run_in_threadpool
 from training.hpc.compute_provider import JobRef
 from training.hpc.experiment_config import ExperimentConfig
 from training.hpc.providers.marenostrum5 import Allocation
@@ -18,11 +19,12 @@ from .runtime_evidence import RuntimeEvidenceStore
 from .registry_export_v2 import export_v2, collect_attempt
 from .remote_coordinator import RemoteCoordinator, CoordinatedProvider
 from .research_dashboard import research_series, comparability
+from .scan_profile_view import MAX_LOOKUP_BYTES, lookup_scan_profile, parse_lookup_request
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None, cpu_queue=None, connectivity=None, publication_service=None, native_inputs=None, runtime_queue=None):
+def create_app(*, token, store, profile, datasets, provider_factory, enable_remote_resume=False, atomic_submissions=False, runtime_evidence=None, sync_outbox=None, budget_view=None, accounting_journal=None, profile_view=None, managed_datasets=None, dataset_lifecycle=None, dataset_queue=None, cpu_queue=None, connectivity=None, publication_service=None, native_inputs=None, runtime_queue=None, scan_profiles=None):
     """datasets maps approved catalog IDs to staged paths; configuration is trusted."""
     app = FastAPI(title="Capibara Training API", version="0.1.0",
                   dependencies=[Depends(require_token(token))],
@@ -455,6 +457,27 @@ def create_app(*, token, store, profile, datasets, provider_factory, enable_remo
         if accounting_journal is None:
             raise HTTPException(409,"Accounting reconciliation disabled")
         return {"observations":accounting_journal.list(ident)}
+
+    @app.post("/research/scan-profiles/recommend")
+    async def scan_profile_recommend(request: Request):
+        if scan_profiles is None:
+            raise HTTPException(409, "Scan profile catalog unavailable")
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > MAX_LOOKUP_BYTES:
+                raise HTTPException(413, "Scan profile request too large")
+            raw.extend(chunk)
+        try:
+            target, binding = parse_lookup_request(bytes(raw))
+        except (ValueError, UnicodeError):
+            raise HTTPException(422, "Invalid scan profile target or attempt") from None
+        try:
+            return await run_in_threadpool(lookup_scan_profile, scan_profiles, target,
+                                           binding, store, runtime_evidence)
+        except KeyError:
+            raise HTTPException(404, "Experiment not found") from None
+        except Exception:
+            raise HTTPException(503, "Scan profile evidence unavailable or inconsistent") from None
 
     @app.get("/research/comparison")
     def research_comparison(ids: list[str] = Query(..., min_length=2, max_length=4)):

@@ -4,7 +4,7 @@ on:
     branches: ['main']
     # Main is the canonical Training Studio integration branch.
   pull_request:
-    paths: ['apps/training_studio/**', 'services/training/**', 'training/hpc/**', 'tests/integration/hpc_http_fixture.py', 'requirements-training-api.txt', '.github/workflows/training-studio.yml']
+    paths: ['apps/training_studio/**', 'services/training/**', 'training/hpc/**', 'scan_profiles/**', 'tests/unit/test_scan_profile_view.py', 'tests/integration/hpc_http_fixture.py', 'requirements-training-api.txt', '.github/workflows/training-studio.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -54,6 +54,11 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements-training-api.txt
         working-directory: .
+      - name: Local scan profile API and compatibility tests
+        working-directory: .
+        run: |
+          pip install pytest
+          python -m pytest -o addopts= tests/unit/test_scan_profile_view.py -q
       - name: LiveView to FastAPI HTTP integration (simulated SLURM)
         working-directory: .
         shell: bash

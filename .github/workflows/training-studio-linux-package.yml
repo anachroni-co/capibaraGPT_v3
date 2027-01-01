@@ -9,6 +9,7 @@ on:
       - 'apps/training_studio/**'
       - 'services/training/**'
       - 'training/hpc/**'
+      - 'scan_profiles/**'
       - 'requirements-training-api.txt'
       - 'services/__init__.py'
       - 'training/__init__.py'
@@ -20,6 +21,7 @@ on:
       - 'apps/training_studio/**'
       - 'services/training/**'
       - 'training/hpc/**'
+      - 'scan_profiles/**'
       - 'requirements-training-api.txt'
       - 'services/__init__.py'
       - 'training/__init__.py'
@@ -45,7 +47,8 @@ jobs:
           dpkg-deb --info *.deb
           sudo apt-get install -y ./capibara-training-studio_0.1.0_amd64.deb
           cd /opt/capibara-training-studio/controller
-          ../venv/bin/python -c 'from services.training.app import app_factory; from services.training.local_dispatcher import dispatch'
+          ../venv/bin/python -c 'from services.training.app import app_factory; from services.training.local_dispatcher import dispatch; from scan_profiles.catalog import ScanProfileCatalog'
+          ../venv/bin/python -m scan_profiles.cli --help
       - name: Validate relocated AppDir without packaging tool
         run: |
           set -euo pipefail

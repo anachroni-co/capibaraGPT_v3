@@ -33,6 +33,34 @@ defmodule TrainingStudioWeb.HttpIntegrationTest do
     assert render_click(view, "runtime_wheelhouses") =~ "No hay wheelhouses autorizados."
     assert render_click(view, "source_revisions") =~ "No hay revisiones Git autorizadas."
     assert render_click(view, "runtime_transfers") =~ "Destino de runtime no configurado"
+    target = %{
+      schema_version: 1,
+      key: %{platform: "gpu", device_kind: "CI simulated GPU", runtime_id: "ci-simulated|jax=0.4.38|jaxlib=0.4.38",
+        batch: 1, length: 16, dim: 4, state_size: 8, dtype: "float32", workload: "forward_backward"},
+      environment: %{revision: String.duplicate("a", 40), runtime_id: "ci-simulated", platform: "gpu", device_kind: "CI simulated GPU",
+        versions: %{jax: "0.4.38", jaxlib: "0.4.38", libtpu: nil}, process_count: 1, device_count: 1},
+      coefficient_budget: 4096, requested_chunks: [4, 8], repetitions: 3
+    }
+    target_json = Jason.encode!(target)
+    assert {:ok, %{status: 401}} = Req.post(base <> "/research/scan-profiles/recommend",
+      json: %{target_json: target_json, attempt: nil}, retry: false)
+    result = view |> form("#scan-profile-form", target_json: target_json, attempt_number: "") |> render_submit()
+    assert result =~ "Mejora consistente en todas las semillas"
+    assert result =~ "Pico físico de memoria: no medido"
+    assert has_element?(view, "#scan-profile-recommendation strong", "chunked")
+    assert has_element?(view, "#scan-profile-recommendation td", "330–330")
+    assert has_element?(view, "#scan-profile-recommendation summary", "Evidencia SHA-256 por semilla")
+    refute result =~ token
+    multid = %{target | schema_version: 2, environment: %{target.environment | device_count: 2}}
+      |> Map.put(:topology, %{scheme: "pmap_data_parallel_shared_a_fp32", execution_class: "gpu_hardware",
+        axis: "data", local_device_count: 2, global_device_count: 2, global_batch: 2,
+        devices: Enum.map(0..1, &%{id: &1, process_index: 0, device_kind: "CI simulated GPU", coords: nil, core_on_chip: nil})})
+    html = view |> form("#scan-profile-form", target_json: Jason.encode!(multid), attempt_number: "") |> render_submit()
+    assert html =~ "Comparación multidispositivo · carga global fija"
+    assert html =~ "Speedup pareado: 2.00×"
+    assert has_element?(view, "#scan-distributed-results")
+    render_change(view, "scan_profile_edit", %{"target_json" => target_json, "attempt_number" => ""})
+    refute has_element?(view, "#scan-profile-result")
     assert render_click(view, "budget") =~ "Disponible para reservar: 8.00 GPU-h"
     assert view |> form("form[phx-submit=budget_estimate]", allocation: %{nodes: "1", minutes: "30"}) |> render_submit() =~ "Estimación: 2.00 GPU-h"
 
@@ -69,6 +97,11 @@ defmodule TrainingStudioWeb.HttpIntegrationTest do
     assert render_async(view, 5000) =~ "Registro científico HPC"
     render_click(view, "science_ingest", %{"number" => "2"})
     assert render_async(view, 5000) =~ "Sin evidencia"
+    html = view |> form("#scan-profile-form", target_json: target_json, attempt_number: "2") |> render_submit()
+    assert html =~ "Sin recomendación para el intento 2"
+    assert html =~ "Sin observación local del runtime"
+    refute has_element?(view, "#scan-profile-recommendation")
+
     render_click(view, "science_preview")
     assert render_async(view, 5000) =~ "SHA-256:"
     assert render_click(view, "science_queue") =~ "Estado de publicación: PENDING"

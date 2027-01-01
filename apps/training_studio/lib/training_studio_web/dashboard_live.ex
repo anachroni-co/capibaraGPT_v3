@@ -4,7 +4,7 @@ defmodule TrainingStudioWeb.DashboardLive do
 
   def mount(_params, %{"operator" => true}, socket) do
     socket = assign(socket, experiments: [], datasets: [], clusters: [], selected: nil,
-      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, runtime_wheelhouses: nil, source_revisions: nil, runtime_transfers: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil)
+      status: nil, error: nil, notice: nil, busy: false, confirm: nil, metrics: [], logs: nil, monitor_error: nil, polling: false, checkpoints: nil, accounting: nil, compare_ids: [], comparison: nil, attempts: [], recovery_enabled: false, recovery_step: nil, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: nil, remote_task: nil, remote_epoch: 0, budget: nil, budget_error: nil, budget_estimate: nil, hpc_profile: nil, hpc_discovery: nil, hpc_software: nil, hpc_module_details: nil, hpc_module_preview: nil, hpc_transfer_diagnostics: nil, hpc_runtime_inventory: nil, runtime_wheelhouses: nil, source_revisions: nil, runtime_transfers: nil, hpc_preflight: nil, hpc_error: nil, research: nil, dataset_lifecycle: nil, dataset_error: nil, dataset_tasks: nil, dataset_confirm: nil, cpu_options: nil, cpu_tasks: [], cpu_error: nil, connectivity: nil, connectivity_error: nil, connectivity_confirm: false, worker_status: nil, worker_error: nil, worker_confirm: nil, registry_items: [], registry_enabled: false, registry_confirm: nil, registry_error: nil, scan_target: "", scan_attempt: "", scan_result: nil, scan_error: nil)
     {:ok, if(connected?(socket), do: socket |> refresh() |> load_connectivity(), else: socket)}
   end
   def mount(_, _, socket), do: {:ok, redirect(socket, to: "/")}
@@ -52,7 +52,8 @@ defmodule TrainingStudioWeb.DashboardLive do
     id = (socket.assigns.selected || %{})["id"]
     socket = if id != socket.assigns.science_experiment, do: invalidate_remote(socket), else: socket
     socket = if id != socket.assigns.science_experiment, do: assign(socket, scientific_snapshot: nil, publication: nil, evidence: [], science_error: nil, science_experiment: id), else: socket
-    socket = assign(socket, attempts: [], recovery_enabled: false, recovery_step: nil, confirm: nil)
+    socket = assign(socket, attempts: [], recovery_enabled: false, recovery_step: nil, confirm: nil,
+      scan_attempt: "", scan_result: nil, scan_error: nil)
     case socket.assigns.selected do
       %{"id" => id} ->
         case ApiClient.request(:get, "/experiments/#{id}/attempts") do
@@ -176,6 +177,33 @@ defmodule TrainingStudioWeb.DashboardLive do
       _ -> {:noreply, socket}
     end
   end
+  def handle_event("scan_profile_edit", %{"target_json" => text, "attempt_number" => number}, socket)
+      when is_binary(text) and byte_size(text) <= 16_384 and is_binary(number) and byte_size(number) <= 10 do
+    {:noreply, assign(socket, scan_target: text, scan_attempt: number, scan_result: nil, scan_error: nil)}
+  end
+  def handle_event("scan_profile_edit", _, socket),
+    do: {:noreply, assign(socket, scan_result: nil, scan_error: "Objetivo demasiado grande o inválido")}
+
+  def handle_event("scan_profile_lookup", %{"target_json" => text, "attempt_number" => number}, socket)
+      when is_binary(text) and byte_size(text) > 0 and byte_size(text) <= 16_384 and is_binary(number) and byte_size(number) <= 10 do
+    socket = assign(socket, scan_target: text, scan_attempt: number, scan_result: nil, scan_error: nil)
+    case scan_binding(socket, number) do
+      {:ok, binding} ->
+        case ApiClient.request(:post, "/research/scan-profiles/recommend", %{target_json: text, attempt: binding}) do
+          {:ok, %{"experimental" => true, "runtime_verified" => false, "runtime_modified" => false,
+                  "submission_authorized" => false, "target" => target, "compatibility" => compatibility,
+                  "attempt" => returned} = result}
+              when is_map(target) and is_map(compatibility) and returned == binding ->
+            {:noreply, assign(socket, scan_result: result)}
+          {:error, e} -> {:noreply, assign(socket, scan_error: e)}
+          _ -> {:noreply, assign(socket, scan_error: "Respuesta de perfil no verificable")}
+        end
+      :error -> {:noreply, assign(socket, scan_error: "Selecciona un intento con recibo confirmado")}
+    end
+  end
+  def handle_event("scan_profile_lookup", _, socket),
+    do: {:noreply, assign(socket, scan_result: nil, scan_error: "Introduce un objetivo JSON válido (máx. 16 KiB)")}
+
   def handle_event("hpc_profile", _, socket) do
     case ApiClient.request(:get, "/hpc/profile") do
       {:ok, result} -> {:noreply, assign(socket, hpc_profile: result, hpc_error: nil)}
@@ -616,6 +644,38 @@ defmodule TrainingStudioWeb.DashboardLive do
     end)
   end
 
+  defp scan_binding(_socket, ""), do: {:ok, nil}
+  defp scan_binding(%{assigns: %{selected: %{"id" => id}, attempts: attempts}}, value) do
+    case Integer.parse(value) do
+      {number, ""} when number > 0 ->
+        if Enum.any?(attempts, &(&1["number"] == number and is_binary(&1["job_id"]) and &1["job_id"] != "")),
+          do: {:ok, %{"experiment_id" => id, "number" => number}}, else: :error
+      _ -> :error
+    end
+  end
+  defp scan_binding(_, _), do: :error
+
+  defp scan_reason("insufficient_seeds"), do: "Evidencia insuficiente: hacen falta tres semillas distintas"
+  defp scan_reason("consistent_improvement"), do: "Mejora consistente en todas las semillas"
+  defp scan_reason("no_consistent_improvement"), do: "Sin mejora consistente; XLA secuencial"
+  defp scan_reason("no_confirmed_attempt"), do: "Sin recibo confirmado del intento"
+  defp scan_reason("no_runtime_observation"), do: "Sin observación local del runtime"
+  defp scan_reason("topology_mismatch"), do: "Topología incompatible con el objetivo experimental"
+  defp scan_reason("accelerator_mismatch"), do: "Acelerador incompatible"
+  defp scan_reason("source_mismatch"), do: "Revisión Git incompatible o no limpia"
+  defp scan_reason("compiler_mismatch"), do: "Versiones JAX/jaxlib incompatibles"
+  defp scan_reason("workload_mismatch"), do: "Batch, contexto o precisión incompatibles"
+  defp scan_reason("exact_runtime_and_scan_shape_not_observed"), do: "Runtime exacto, orden de dispositivos y dimensiones internas del scan no observados"
+  defp scan_reason(_), do: "Identidad no verificada"
+  defp scan_ms(value) when is_number(value), do: :erlang.float_to_binary(value * 1000.0, decimals: 4)
+  defp scan_ms(_), do: "N/D"
+  defp scan_ratio(value) when is_number(value), do: :erlang.float_to_binary(value * 100.0, decimals: 1) <> "%"
+  defp scan_ratio(_), do: "N/D"
+  defp scan_factor(value) when is_number(value), do: :erlang.float_to_binary(value * 1.0, decimals: 2) <> "×"
+  defp scan_factor(_), do: "N/D"
+  defp scan_memory(%{"min" => low, "max" => high}), do: "#{low}–#{high}"
+  defp scan_memory(_), do: "N/D"
+
   defp gpu_hours(nil), do: "N/D"
   defp gpu_hours(minutes), do: :erlang.float_to_binary(minutes / 60, decimals: 2)
 
@@ -907,6 +967,69 @@ defmodule TrainingStudioWeb.DashboardLive do
           </article>
         </section>
         <pre :if={@comparison}><%= Jason.encode!(@comparison, pretty: true) %></pre>
+      </section>
+      <section id="scan-profiles">
+        <h2>Perfiles experimentales XLA</h2>
+        <p>Consulta local del catálogo. Pega el objetivo JSON recién capturado en un acelerador autorizado; no incluyas credenciales.</p>
+        <form id="scan-profile-form" phx-change="scan_profile_edit" phx-submit="scan_profile_lookup">
+          <label>Objetivo JSON<textarea name="target_json" rows="6" maxlength="16384" required phx-debounce="300"><%= @scan_target %></textarea></label>
+          <label>Contrastar con intento
+            <select name="attempt_number">
+              <option value="" selected={@scan_attempt == ""}>Solo objetivo (sin experimento)</option>
+              <option :for={a <- @attempts} :if={a["job_id"]} value={a["number"]} selected={@scan_attempt == to_string(a["number"])}>Intento <%= a["number"] %> · SLURM <%= a["job_id"] %></option>
+            </select>
+          </label>
+          <button type="submit">Consultar perfil XLA</button>
+        </form>
+        <p :if={@scan_error} role="alert" class="error"><%= @scan_error %></p>
+        <div :if={@scan_result} id="scan-profile-result">
+          <h3>Resultado de solo lectura</h3>
+          <p>Objetivo: <%= @scan_result["target"]["environment"]["device_kind"] %> · <%= @scan_result["target"]["key"]["dtype"] %> · batch <%= @scan_result["target"]["key"]["batch"] %> · contexto <%= @scan_result["target"]["key"]["length"] %> · D <%= @scan_result["target"]["key"]["dim"] %> · N <%= @scan_result["target"]["key"]["state_size"] %></p>
+          <p>Revisión: <code><%= @scan_result["target"]["environment"]["revision"] %></code></p>
+          <p>Presupuesto de coeficientes: <%= @scan_result["target"]["coefficient_budget"] %> bytes</p>
+          <div :if={@scan_result["target"]["topology"]}>
+            <p>Topología: <%= @scan_result["target"]["topology"]["global_device_count"] %> dispositivos · batch global <%= @scan_result["target"]["topology"]["global_batch"] %> · <%= @scan_result["target"]["topology"]["execution_class"] %></p>
+            <p :if={@scan_result["target"]["topology"]["execution_class"] == "cpu_simulated"}>Dispositivos CPU lógicos: simulación, no aceleradores físicos.</p>
+          </div>
+          <div :if={@scan_result["compatibility"]["status"] == "blocked"}>
+            <p role="alert">Sin recomendación para el intento <%= @scan_result["attempt"]["number"] %>.</p>
+            <ul><li :for={reason <- @scan_result["compatibility"]["reasons"]}><%= scan_reason(reason) %></li></ul>
+            <p :if={@scan_result["compatibility"]["observation_sha256"]}>Observación SHA-256: <code><%= @scan_result["compatibility"]["observation_sha256"] %></code></p>
+          </div>
+          <div :if={@scan_result["recommendation"]} id="scan-profile-recommendation">
+            <p>Consulta del objetivo, no vinculado a un entrenamiento.</p>
+            <p>Recomendación experimental: <strong><%= @scan_result["recommendation"]["selected"]["mode"] %></strong> · <%= scan_reason(@scan_result["recommendation"]["reason"]) %></p>
+            <p>Bloque: <%= @scan_result["recommendation"]["selected"]["chunk_size"] %> · semillas: <%= length(@scan_result["recommendation"]["seeds"]) %></p>
+            <div class="scan-comparison" :if={@scan_result["recommendation"]["candidates"] != []}>
+              <table>
+                <thead><tr><th>Plan</th><th>Mediana (ms)</th><th>Peor semilla / secuencial</th><th>Coeficientes (B)</th><th>Estimación compilador (B)</th><th>Elegible</th></tr></thead>
+                <tbody>
+                  <tr :for={row <- @scan_result["recommendation"]["candidates"]}>
+                    <td><%= row["plan"]["mode"] %> · <%= row["plan"]["chunk_size"] %></td>
+                    <td><%= scan_ms(row["median_seed_seconds"]) %></td>
+                    <td><%= scan_ratio(row["worst_seed_ratio"]) %></td>
+                    <td><%= row["plan"]["coefficient_bytes"] %></td>
+                    <td><%= scan_memory(row["compiler_estimated_data_bytes"]) %></td>
+                    <td><%= if row["eligible"], do: "Sí", else: "No" %></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div :if={@scan_result["recommendation"]["distributed"]} id="scan-distributed-results">
+              <h4>Comparación multidispositivo · carga global fija</h4>
+              <p>Un dispositivo: <%= scan_ms(@scan_result["recommendation"]["distributed"]["single_device_median_seed_seconds"]) %> ms · varios: <%= scan_ms(@scan_result["recommendation"]["distributed"]["multi_device_median_seed_seconds"]) %> ms</p>
+              <p>Speedup pareado: <%= scan_factor(@scan_result["recommendation"]["distributed"]["median_paired_speedup"]) %> · eficiencia: <%= scan_ratio(@scan_result["recommendation"]["distributed"]["median_paired_efficiency"]) %></p>
+              <p>Colectivo pmean: <%= scan_ms(@scan_result["recommendation"]["distributed"]["collective_median_seed_seconds"]) %> ms · control local: <%= scan_ms(@scan_result["recommendation"]["distributed"]["local_control_median_seed_seconds"]) %> ms · carga lógica: <%= @scan_result["recommendation"]["distributed"]["logical_payload_bytes_per_device"] %> bytes por dispositivo</p>
+              <p>Microbenchmark sintético, no velocidad de entrenamiento ni tráfico físico de red.</p>
+            </div>
+            <details :if={@scan_result["recommendation"]["evidence_sha256"] != []}>
+              <summary>Evidencia SHA-256 por semilla</summary>
+              <p :for={{seed, sha} <- Enum.zip(@scan_result["recommendation"]["seeds"], @scan_result["recommendation"]["evidence_sha256"])}>Semilla <%= seed %> · <code><%= sha %></code></p>
+            </details>
+          </div>
+          <p>Pico físico de memoria: no medido. Las cifras del compilador son estimaciones, no consumo del dispositivo.</p>
+        </div>
+        <p>La recomendación no activa Pallas, no aplica perfiles al runtime y no autoriza ni envía trabajos.</p>
       </section>
       <section :if={@selected}><h2>Detalle del experimento</h2>
         <p><%= @selected["id"] %> · <%= @selected["state"] %></p>
