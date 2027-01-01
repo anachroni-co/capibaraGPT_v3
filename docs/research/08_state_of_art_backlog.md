@@ -19,3 +19,47 @@ Registro acumulativo — 2026-12-11. Estado: candidatos pendientes de comprobaci
 - CPU local para coordinación; GPU/TPU remota para cómputo. SQLite local para catálogo; GitHub para código, manifiestos y resultados resumidos, sin duplicar datasets/checkpoints.
 - Registrar commit, entorno, hardware, semilla, baseline, tolerancias, fallos y hashes de artefactos. Exigir tests diferenciales, CI real y revisión antes de integrar. Mantener ramas experimentales aisladas.
 - Actualizar este registro semanalmente por ID, sin duplicar referencias. Estados: candidato, verificado, en experimento, reproducido, aceptado, descartado. Ninguno está aceptado todavía.
+
+## 2026-12-25 — candidatos del radar (sin verificación adicional)
+
+| ID | Fuente declarada | Experimento pendiente | Prioridad |
+|---|---|---|---|
+| RD-09 | [JAX 0.12.2](https://github.com/jax-ml/jax/releases/tag/jax-v0.12.2) | Comparar en entorno aislado con baseline fijado por CI; no actualizar dependencias aún | P0 |
+| RD-10 | [Incidencia Pallas v5e](https://github.com/jax-ml/jax/issues/43654) | Verificar incidencia y versiones reales de libtpu; regresión nativa de máscaras y resets antes de habilitar Pallas | P0 |
+| RD-11 | [NVIDIA JAX 26.12](https://docs.nvidia.com/deeplearning/frameworks/jax-release-notes/rel-26-12.html) | Evaluar imagen compatible con H100/SLURM | P1 |
+| RD-12 | [Pebble-25M](https://huggingface.co/basically-ai/Pebble-25M) | Ablaciones híbridas 25–100M con parámetros y cómputo controlados | P1 |
+| RD-13 | [Artisan](https://arxiv.org/abs/2612.36066) | Optimización asistida por agentes, únicamente con referencia y medición verificable | P2 |
+| RD-14 | [NeuraTensor](https://arxiv.org/abs/2612.36984) | Spiking-SSM; medir gradientes, calidad y coste real | P2 |
+
+## 2027-01-01 — RD-01/02/05/07/13: selección adaptativa experimental
+
+Referencia complementaria (no una publicación semanal nueva): [Dew](https://github.com/AshishKumar4/dew), [benchmark](https://dewml.dev/reference/performance/).
+Verificar fuente, licencia, correcciones metodológicas y resultados antes de usar números como evidencia.
+No incorporar métricas provisionales ni extrapolar la RTX 4080 a H100 o TPU.
+El inventario de main identifica `models/scan_dispatch.py`, `models/selective_scan.py`,
+`models/pallas_scan.py`, `models/cpu_scan.py` y tests existentes; no se necesita otro registro.
+
+Primera fase (rama experimental; pendiente CI y aceleradores): perfiles exactos por forma,
+precisión, hardware y entorno, búsqueda acotada de tamaños de bloque XLA, validación de
+salidas, estado final y seis gradientes, tiempo de compilación separado y sincronización
+de resultados. Fallback XLA secuencial si no hay perfil elegible. No se altera el modelo
+ni el backend por defecto. El 5% de reducción de latencia requerido es un umbral de piloto, no una
+afirmación de aceleración ni un criterio de promoción a producción.
+
+### Piloto local de un dispositivo
+
+```sh
+python -m scripts.benchmark_scan_dispatch --runtime-id '<commit>-<driver/libtpu>-<config>' --length 128 --dtype float32
+```
+
+El informe JSON conserva tiempos individuales, mediana, tolerancia, semilla, criterio y
+selección. La memoria estimada de coeficientes no equivale a pico de memoria real;
+el piloto reporta ese dato como no medido. No importa perfiles externos, no instala
+Dew, no lanza trabajos remotos y no habilita Pallas. No reutilizar el perfil si cambia
+el código, JAX/jaxlib, libtpu, driver, características del dispositivo, forma o dtype.
+
+Siguientes puertas: CI de paridad con JAX fijado; prueba nativa de RD-10 y Pallas en
+TPU v5e y H100 (los tests interpretados no certifican el hardware); tres semillas,
+orden de ejecución alternado, dispersión, memoria real, perfiles de entrenamiento
+completo y presupuesto de cómputo autorizado antes de promoción. Si falla la
+equivalencia, el candidato no puede seleccionarse. No fusionar a main en esta fase.
