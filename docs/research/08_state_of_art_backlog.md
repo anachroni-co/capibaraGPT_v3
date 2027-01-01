@@ -25,7 +25,7 @@ Registro acumulativo — 2026-12-11. Estado: candidatos pendientes de comprobaci
 | ID | Fuente declarada | Experimento pendiente | Prioridad |
 |---|---|---|---|
 | RD-09 | [JAX 0.12.2](https://github.com/jax-ml/jax/releases/tag/jax-v0.12.2) | Comparar en entorno aislado con baseline fijado por CI; no actualizar dependencias aún | P0 |
-| RD-10 | [Incidencia Pallas v5e](https://github.com/jax-ml/jax/issues/43654) | Verificar incidencia y versiones reales de libtpu; regresión nativa de máscaras y resets antes de habilitar Pallas | P0 |
+| RD-10 | [Incidencia Pallas v5e](https://github.com/jax-ml/jax/issues/43652) | Verificar incidencia y versiones reales de libtpu; regresión nativa de máscaras y resets antes de habilitar Pallas | P0 |
 | RD-11 | [NVIDIA JAX 26.12](https://docs.nvidia.com/deeplearning/frameworks/jax-release-notes/rel-26-12.html) | Evaluar imagen compatible con H100/SLURM | P1 |
 | RD-12 | [Pebble-25M](https://huggingface.co/basically-ai/Pebble-25M) | Ablaciones híbridas 25–100M con parámetros y cómputo controlados | P1 |
 | RD-13 | [Artisan](https://arxiv.org/abs/2612.36066) | Optimización asistida por agentes, únicamente con referencia y medición verificable | P2 |
@@ -63,3 +63,31 @@ TPU v5e y H100 (los tests interpretados no certifican el hardware); tres semilla
 orden de ejecución alternado, dispersión, memoria real, perfiles de entrenamiento
 completo y presupuesto de cómputo autorizado antes de promoción. Si falla la
 equivalencia, el candidato no puede seleccionarse. No fusionar a main en esta fase.
+
+### Fase 2 — evidencia CPU y preparación de RD-10
+
+CI de [be74174](https://github.com/anachroni-co/capibaraGPT_v3/commit/be74174f33e922b6d67754c0e4c18726fdb9b216):
+[Canonical core numerical tests](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53120160999),
+117 passed, 6 skipped (Pallas nativo), 8 subtests passed. JAX 0.4.38, CPU.
+[Python application](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53120160967)
+y [docs](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53120160939) también en verde.
+El piloto de forward+backward FP32/BF16 se ejecutó en CI; no es un benchmark de aceleración ni certificación TPU/GPU.
+
+Corrección bibliográfica: el informe pertinente es
+[JAX #43652](https://github.com/jax-ml/jax/issues/43652), no #43654 (sobre batching de
+linear_call). El autor de #43652 declara resultados incorrectos con flags booleanos
+transportados en bucles/condiciones anidados en TPU v5e, libtpu 0.0.50 y 0.0.53.3;
+resultados correctos en el repro con 0.0.54/0.0.55 y al usar flags int32.
+Es un informe primario de incidencia, no una reproducción de Capibara ni garantía
+general de corrección. Nuestro kernel transporta estados FP32 y convierte las
+máscaras de entrada a int32; eso no demuestra inmunidad a errores de lowering.
+
+Se amplía el test de Capibara con una referencia NumPy independiente, dos batches,
+dos tiles, padding total/parcial, resets en tokens válidos e inválidos y aislamiento
+documental, forward y gradiente de x en FP32/BF16. El test original reúne además
+los seis gradientes con referencia JAX. No se altera el kernel ni la política de
+selección. La puerta estricta de [validación nativa](../guides/pallas-gpu-validation.md)
+exige siete casos nativos por backend sin skips ni xfails y guarda evidencia JSON.
+CI CPU de esta ampliación pendiente; RD-10 requiere todavía repro original en
+TPU v5e y verificación del entorno real. No se ha actualizado JAX/libtpu ni lanzado
+ninguna tarea remota; Pallas automático permanece deshabilitado.
