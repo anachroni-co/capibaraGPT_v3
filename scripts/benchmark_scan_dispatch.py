@@ -17,6 +17,7 @@ from models.scan_dispatch import (
     select_profiled_scan,
 )
 from scripts.validate_pallas_native import EXPECTED_CASES, clean_git_revision, package_version
+from models.scan_profile_catalog import SCHEMA_VERSION, runtime_identity, validate_target
 
 
 def require_native_evidence(evidence, *, platform, kind, versions, runtime_id, revision):
@@ -298,6 +299,9 @@ def main():
     parser.add_argument("--dtype", choices=("float32", "bfloat16"), default="float32")
     parser.add_argument("--coefficient-budget", type=int, default=8 * 1024 * 1024)
     parser.add_argument("--repetitions", type=int, default=5)
+    parser.add_argument("--chunks", type=int, nargs="+", default=[16, 32, 64])
+    parser.add_argument("--describe-target", action="store_true",
+                        help="Capture exact target identity without benchmarking (no allocation)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--native-evidence", type=Path,
                         help="RD-10 combined report (TPU) or native gate report (GPU), same revision")
@@ -312,12 +316,36 @@ def main():
     if len(devices) != 1 or jax.process_count() != 1:
         parser.error("Expose exactly one accelerator for this pilot")
     caps = detect_capabilities(devices[0])
-    identity = f"{args.runtime_id}|jax={jax.__version__}|jaxlib={jaxlib.__version__}"
+    versions = dict(jax=jax.__version__, jaxlib=jaxlib.__version__, libtpu=package_version("libtpu"))
+    identity = runtime_identity(args.runtime_id, versions)
     key = ScanProfileKey(caps.platform, caps.device_kind, identity, args.batch, args.length,
                          args.dim, args.state_size, args.dtype)
-    result = benchmark(key, caps, coefficient_budget=args.coefficient_budget,
-                       repetitions=args.repetitions, seed=args.seed,
-                       native_evidence_path=args.native_evidence, runtime_id=args.runtime_id)
+    if args.describe_target and args.native_evidence is not None:
+        parser.error("Target description is XLA-only")
+    # Persisted evidence and target capture require a verified clean checkout.
+    target = None
+    if args.report is not None or args.describe_target:
+        if jax.default_backend() != caps.platform:
+            parser.error("Default backend does not match the exposed accelerator")
+        target = dict(schema_version=SCHEMA_VERSION, key=asdict(key),
+                      environment=dict(revision=clean_git_revision(), runtime_id=args.runtime_id,
+                                       versions=versions, platform=caps.platform,
+                                       device_kind=caps.device_kind, process_count=1, device_count=1),
+                      coefficient_budget=args.coefficient_budget,
+                      requested_chunks=args.chunks, repetitions=args.repetitions)
+        validate_target(target)
+    if args.describe_target:
+        result = target
+    else:
+        if not 0 <= args.seed <= 2**32 - 1:
+            parser.error("Seed out of bounds")
+        result = benchmark(key, caps, coefficient_budget=args.coefficient_budget,
+                           chunks=args.chunks, repetitions=args.repetitions, seed=args.seed,
+                           native_evidence_path=args.native_evidence, runtime_id=args.runtime_id)
+        if target is not None:
+            if clean_git_revision() != target["environment"]["revision"]:
+                raise ValueError("Checkout changed during benchmark")
+            result["profile_target"] = target
     if args.report is not None:
         with args.report.open("x", encoding="utf-8") as handle:
             json.dump(result, handle, indent=2, allow_nan=False)

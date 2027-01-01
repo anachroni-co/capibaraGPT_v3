@@ -141,3 +141,73 @@ peaks are cumulative; these are not per-kernel hardware peak memory.
 `peak_memory_bytes` remains null. Real per-candidate peaks require isolated
 process profiling on the accelerator. No claim is made about overall model
 training throughput or energy. A GO for timing is not a GO for production.
+
+## Fase 5 — perfiles XLA reproducibles y catálogo local
+
+The experimental catalog is an **offline recommendation**, not a training
+runtime switch, scheduler or Pallas promotion. It uses a versioned
+`scan_profile_reports_v1` table in a local SQLite database. It may coexist
+with the existing experiment/artifact tables; no additional service or remote
+registry is required. Raw bounded JSON reports and SHA-256 are retained in
+that table for reproducibility. Do not commit the SQLite database to Git.
+
+On a previously authorized single-device accelerator, use a clean tracked
+checkout and an explicit runtime ID identifying the actual loaded driver,
+libtpu (not merely package metadata), flags, device configuration and relevant
+runtime settings. The command records Git revision, JAX/jaxlib/libtpu
+package versions, platform, device kind and single-device/process identity.
+The caller is responsible for a truthful runtime ID and isolated measurement
+conditions; this is not hardware attestation. Capture a fresh target and
+run identical settings for distinct seeds. Example (XLA-only; TPU/GPU/CPU):
+
+```sh
+RUNTIME='<actual-driver-libtpu-flags-device-configuration>'
+python -m scripts.benchmark_scan_dispatch --runtime-id "$RUNTIME" --length 128 --dim 128 --state-size 8 --chunks 16 32 64 --repetitions 5 --describe-target --report target.json
+for seed in 0 1 2; do
+  python -m scripts.benchmark_scan_dispatch --runtime-id "$RUNTIME" --length 128 --dim 128 --state-size 8 --chunks 16 32 64 --repetitions 5 --seed "$seed" --report "scan-seed-$seed.json" || break
+done
+```
+
+All report paths must be fresh. The target command initializes the already
+exposed local backend but does not benchmark, provision or submit work.
+Persisted benchmark reports now require a clean tracked checkout and record
+the verified revision. Transfer the reviewed small reports and fresh target
+to the CPU control plane using an authorized method. The CPU does not need
+JAX or an accelerator for import/selection.
+
+```sh
+for seed in 0 1 2; do
+  python -m scripts.scan_profile_catalog --db /path/to/control.sqlite import "scan-seed-$seed.json" || break
+done
+python -m scripts.scan_profile_catalog --db /path/to/control.sqlite recommend target.json
+```
+
+Protocol v1 rejects legacy reports, Pallas diagnostic reports, ambiguous JSON,
+non-finite or incomplete timings, errors, invalid numerical parity flags,
+unexpected candidate sets, mismatched summaries/round order and conflicting
+copies of the same seed. All planned XLA candidates must have complete
+validated samples in each imported report. Reimporting the exact same bytes
+is idempotent; another observation of the same seed is not silently replaced.
+Use a fresh catalog for a new independent measurement campaign rather than
+overwriting selected seeds. Reports are bounded to 256 KiB and 20 distinct
+seeds per exact target. On read, raw digests and evidence identities are
+checked again; corrupt evidence is an explicit error, never a recommendation.
+
+At least three distinct seeds are needed. A chunked plan must improve
+the paired sequential median by at least 5% in **every** accepted seed.
+Among consistent candidates, use the median of seed medians and the existing
+`select_profiled_scan` policy; otherwise recommend sequential. The target
+must match all fields, including revision, driver/runtime ID, versions,
+device kind, workload, shape, dtype, coefficient budget, chunk grid and
+repetition count. Changes yield no eligible profile (historical evidence
+remains intact); an invalid target is an error. Recompute the target on the
+actual intended accelerator whenever anything changes. A stale target file
+can only describe the historical configuration, not certify the current one.
+
+Reports remain trusted operator-provided evidence, not signed proof of
+numerical correctness. The catalog checks raw timing consistency and the
+benchmark's parity outcomes; it cannot re-run remote tests or determine
+whether the operator recorded the true loaded libraries or clock settings.
+It does not estimate full-model throughput or device peak memory. Native
+Pallas correctness, real hardware performance, isolated peak memory,
+end-to-end training trials and a separate promotion decision remain required.

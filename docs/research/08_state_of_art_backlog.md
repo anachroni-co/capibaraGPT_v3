@@ -141,3 +141,33 @@ falló en el escáner de seguridad que detectó el lector de literales Python
 de RD-10 (1401 passed, 1 failed, 137 skipped). Se sustituye por un parser
 estricto de tres claves de versión sin evaluación de expresiones y con tests
 de valores duplicados, desconocidos y malformados. No se altera el escáner.
+
+### Fase 5 — catálogo experimental y selección offline de perfiles XLA
+
+Cierre fase 4: [CI numérico](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53126441441)
+145 passed, 14 skipped nativos, 10 subtests passed;
+[CI Python](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53126441312)
+y [docs](https://github.com/anachroni-co/capibaraGPT_v3/actions/runs/53126441310)
+en verde para `0042624`.
+
+Se incorpora una tabla SQLite versionada específica de perfiles
+(`scan_profile_reports_v1`), compatible con la base local de control ya
+existente, sin duplicar registros HPC ni cambiar el dispatcher de producción.
+El benchmark permite capturar un objetivo actual y guardar evidencia de una
+revisión Git limpia, versiones y runtime configurado por el operador. Se
+conservan muestras, informe original y SHA-256; reimportación idempotente,
+sin reemplazo silencioso de una semilla ni aceptación de campañas incompletas.
+Solo XLA secuencial/por bloques: tres semillas distintas como mínimo, mejora
+pareada del 5% en cada semilla y recomendación determinista mediante la
+política existente. Un cambio de revisión, dispositivo, versiones, runtime,
+forma, dtype, presupuesto, grid o repeticiones deja de coincidir con el
+perfil; se mantiene el histórico y se recomienda secuencial sin evidencia
+suficiente. El proceso de selección se ejecuta en CPU, sin JAX ni red.
+Ver [procedimiento](../guides/pallas-gpu-validation.md#fase-5--perfiles-xla-reproducibles-y-catálogo-local).
+
+La evidencia se importa explícitamente; el catálogo no inicia trabajos,
+no modifica entrenamiento ni activa Pallas. No hay mediciones físicas en
+esta fase. Pendiente fase 6: integrar la lectura de recomendaciones y
+trazabilidad de evidencia en Training Studio (sin envío remoto automático),
+validar con recursos autorizados TPU/GPU y medir memoria real y entrenamiento
+completo antes de cualquier promoción.
